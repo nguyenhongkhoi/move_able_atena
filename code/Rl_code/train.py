@@ -75,6 +75,11 @@ def main(argv: list[str] | None = None) -> dict:
     mb = cfg["network"].get("margin_bias_init")
     if env.itf["use_margin"] and mb is not None:
         agent.set_action_bias(env.act_dim - 1, float(mb))
+    # phương án E6 (v4): b_n là N chiều action ĐẦU; bias 1.1 -> tanh ≈ 0.8 -> β ≈ 0.9 (gần nước đi PGA)
+    pb = cfg["network"].get("pos_beta_bias_init")
+    if env.itf["pos_action"] == "pga_guided" and env.antenna_mode != "fpa" and pb is not None:
+        for n in range(env.N):
+            agent.set_action_bias(n, float(pb))
     ev = cfg["eval"]
     metric, mode = ev.get("best_metric", "R_bar"), ev.get("best_mode", "max")
     best_c = BestTracker(metric, mode, "viol_rate", float(ev.get("best_requires_viol_le", 0.01)))

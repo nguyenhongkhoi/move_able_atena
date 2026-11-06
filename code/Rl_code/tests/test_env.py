@@ -180,9 +180,9 @@ def test_obs_and_action_dims(N, L):
         assert obs.shape == (2, env.obs_dim)
         if itf == "hung":
             assert env.obs_dim == 2 * (K + 1) * N + 2 * N + 2
-        else:   # + 3N: gradient của rate ước lượng theo vị trí (phương án A)
-            assert env.obs_dim == 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4 + 3 * N
-        # v3: proposed/abl_* dùng grad_guided (3N), Hung dùng vị trí tuyệt đối (2N)
+        else:   # + 3N: gradient (phương án A) + (2N + 1): đích PGA và mức tăng dự đoán (E7, v4)
+            assert env.obs_dim == 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4 + 3 * N + 2 * N + 1
+        # v3/v4: proposed/abl_* dùng grad_guided/pga_guided (3N), Hung dùng vị trí tuyệt đối (2N)
         pos = 0 if mode == "fpa" else (2 * N if itf == "hung" else 3 * N)
         exp = {"proposed": pos + 2, "hung": pos + 2 * N * K, "abl_full_action": pos + 2 * N * K,
                "abl_no_margin": pos + 1}[itf]
@@ -193,9 +193,11 @@ def test_obs_and_action_dims(N, L):
 
 def test_default_dims_match_docs():
     env = make_env(B=1)
-    assert env.obs_dim == 182 and env.act_dim == 20            # 164 + 3N (gradient); act 3N + 2 (v3)
-    env = make_env(B=1, env__obs_grad=False)
+    assert env.obs_dim == 195 and env.act_dim == 20            # 164 + 3N (grad) + 2N+1 (đích PGA, v4); act 3N + 2
+    env = make_env(B=1, env__obs_grad=False, env__obs_target=False)
     assert env.obs_dim == 164
+    env = make_env(B=1, env__obs_target=False)
+    assert env.obs_dim == 182                                  # v2/v3
     env = make_env(B=1, env__interface_overrides={"pos_action": "displacement"})
     assert env.act_dim == 14                                   # v2
 
@@ -210,7 +212,7 @@ def _split_action(env, beta, res, rest=0.0):
 def test_grad_guided_action_follows_gradient():
     """E1: residual = 0 -> T_raw - T = Δmax β ĝ đúng hướng gradient đã cache trong state."""
     from envs.gradient import grad_unit_mag
-    env = make_env(B=16, seed=3)
+    env = make_env(B=16, seed=3, env__interface_overrides={"pos_action": "grad_guided"})   # v3
     env.reset(p_max_dBm=30)
     unit, _ = grad_unit_mag(env, env.T)
     assert torch.allclose(env._gdir, unit)

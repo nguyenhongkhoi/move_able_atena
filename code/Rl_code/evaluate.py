@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch  # noqa: E402
 
-from common.config_manager import load_config, set_by_dotted  # noqa: E402
+from common.config_manager import apply_overrides, load_config, set_by_dotted  # noqa: E402
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.paths import BASELINE_DIR, resolve_path  # noqa: E402
 from common.run_manager import RunDir  # noqa: E402
@@ -47,9 +47,12 @@ def main() -> None:
     ap.add_argument("--sweeps", default=None, help="vd p_max,N,L,mu_a (mặc định: theo config của run)")
     ap.add_argument("--n_ep", type=int, default=None)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--set", dest="overrides", action="append", default=[],
+                    help="ghi đè config đã lưu, vd đánh giá run v3 bằng code v4: "
+                         "--set env.interface_overrides.pos_action=grad_guided --set env.obs_target=false")
     args = ap.parse_args()
     run_dir = resolve_path(args.run)
-    cfg = load_config(run_dir / "config.yaml")
+    cfg = apply_overrides(load_config(run_dir / "config.yaml"), args.overrides)
     if args.device:
         set_by_dotted(cfg, "runtime.device", args.device)
     if args.sweeps:

@@ -19,6 +19,8 @@ from .sca import sca_update_antenna
 
 
 class BSUMPDAPolicy:
+    needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
+
     def __init__(self, cfg: dict, device) -> None:
         c = cfg.get("bsum", {})
         self.rho0 = float(c.get("pda_penalty_init", 0.05))

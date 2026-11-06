@@ -67,8 +67,12 @@ env:
   interface: proposed            # proposed | hung | abl_no_rescale | abl_no_margin | abl_mmse | abl_full_action
   interface_overrides: {}
   obs_grad: true                 # phương án A: thêm grad_T R_hat (3N chiều) vào state (chỉ interface proposed/abl_*)
-  # v3 (tác giả duyệt E1+E2+E4, 2026-11-07). Action vị trí = grad_guided (envs/interfaces.py):
-  #   Δ_n = Δmax (β_n ĝ_n + c a_n), β_n ∈ [0,1]  -> act_dim 3N + 2 = 20 (N=6)
+  # v4 (tác giả duyệt E5+E6+E7, 2026-11-07). Action vị trí = pga_guided (envs/interfaces.py):
+  #   Δ_n = β_n (t_n^PGA - t_n) + c Δmax a_n, β_n ∈ [0,1]  -> act_dim 3N + 2 = 20 (N=6)
+  #   (v3 grad_guided: Δ_n = Δmax (β_n ĝ_n + c a_n))
+  pga_target_iters: 10           # E5: số bước ascent tới đích = pga.iters_per_slot của baseline PGA
+  pga_target_step: 0.05          # E5: bước (lambda) = pga.step_lambda của baseline PGA
+  obs_target: true               # E7: thêm (T_pga - T)/Δmax (2N) + sign·log(1+|ΔR_hat|) (1) -> obs 195
   pos_residual_scale: 0.25       # c — phương án E1 [Đề xuất]
   move_deadzone: 0.1             # phương án E2: ||Δ_n|| < 0.1 Δmax -> anten đứng yên (eta = 1) [Đề xuất]
   n_envs: 128                    # [Của tôi, Sec. 5.3]
@@ -89,7 +93,7 @@ ppo:
   lr: 3.0e-4                     # phương án C (2026-11-07): bản thảo Table 1 ghi 1e-4 -> học quá chậm
   lr_final_frac: 0.1             # [Của tôi, Table 1]
   lr_schedule: linear            # [CHƯA RÕ]
-  n_iters: 300                   # [CHƯA RÕ]
+  n_iters: 150                   # [CHƯA RÕ] v4: 300 -> 150 (agent xuất phát gần PGA; ascent 10 bước/slot ~2x chậm)
   n_epochs: 10                   # [CHƯA RÕ]
   n_minibatches: 8               # [CHƯA RÕ]
   value_coef: 0.5                # [CHƯA RÕ]
@@ -107,6 +111,7 @@ network:                         # [CHƯA RÕ] toàn bộ
   log_std_init: -1.0             # phương án C (2026-11-07): -0.5 -> -1.0, giảm nhiễu di chuyển anten
   ortho_init: true
   margin_bias_init: -1.5         # phương án B: margin ban đầu ~0.5 dB thay vì 5 dB (null = tắt)
+  pos_beta_bias_init: 1.1        # phương án E6 (v4): β ban đầu ≈ 0.9 -> agent xuất phát gần PGA (null = tắt)
 
 eval:
   best_metric: R_bar

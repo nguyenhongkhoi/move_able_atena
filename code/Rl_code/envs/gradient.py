@@ -56,3 +56,27 @@ def grad_features(env, T: torch.Tensor,
         return torch.zeros(B, 3 * N, dtype=torch.float64, device=T.device)
     unit, mag = unit_mag if unit_mag is not None else grad_unit_mag(env, T)
     return torch.cat([unit.reshape(B, -1), torch.log1p(mag).reshape(B, -1)], dim=-1)
+
+
+# ----------------------------------------------------------------------------- v4: đích PGA
+def pga_target(env, T0: torch.Tensor, iters: int = 10, step: float = 0.05) -> dict:
+    """Đích leo dốc nhiều bước nhỏ, GIỐNG HỆT PGAPolicy._ascent (base_line_code/pga/policy.py):
+    G bước, mỗi bước t_n += step * ĝ_n (gradient chuẩn hóa từng anten), chiếu vào vùng M và
+    ||t_n - t_n^{t-1}|| <= Δmax. Phương án E5 (v4, tác giả duyệt 2026-11-07).
+
+    Trả về: T_target [B,N,2]; unit0/mag0 = gradient tại T0 (dùng lại cho state, phương án A);
+            rate0 = R_hat(T0); rate_tgt = R_hat(T_target)  -> mức tăng dự đoán (phương án E7).
+    """
+    from .positions import clip_displacement, project_box
+    T = T0.detach().clone()
+    unit0 = mag0 = rate0 = None
+    for it in range(max(1, int(iters))):
+        rate, g = est_rate_and_grad(env, T)
+        mag = torch.linalg.vector_norm(g, dim=-1, keepdim=True)
+        d = torch.where(mag > 1e-12, g / mag.clamp_min(1e-12), torch.zeros_like(g))
+        if it == 0:
+            unit0, mag0, rate0 = d, mag, rate
+        T = project_box(T + step * d, env.A)
+        T = project_box(clip_displacement(T, T0, env.dmax), env.A)
+    rate_tgt, _ = est_rate_and_grad(env, T)
+    return {"T_target": T.detach(), "unit0": unit0, "mag0": mag0, "rate0": rate0, "rate_tgt": rate_tgt}

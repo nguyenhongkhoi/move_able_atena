@@ -43,6 +43,8 @@ def rate_and_W(env, T: torch.Tensor, oracle: bool) -> tuple[torch.Tensor, torch.
 
 
 class PGAPolicy:
+    needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
+
     def __init__(self, cfg: dict, device, oracle: bool | None = None) -> None:
         c = cfg.get("pga", {})
         self.mode = c.get("mode", "every_slot")

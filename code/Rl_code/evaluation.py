@@ -59,6 +59,9 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         policy.tune(cfg, point, device)
     env = CovertMAEnv(cfg, n_envs=B, device=device, seed=0)
     env.timing = timing
+    # baseline không đọc obs (PGA, BSUM, FPA-WMMSE): không tính gradient/đích PGA trong state
+    # -> không làm chậm và không cộng oan vào inference_time_ms (v4)
+    env.skip_obs_features = not getattr(policy, "needs_obs", True)
     if hasattr(policy, "begin_point"):
         policy.begin_point(env, point)
     covert_metric = ev.get("rate_metric", "covert") == "covert"

@@ -4,7 +4,8 @@ Môi trường vật lý là duy nhất; chỉ cách agent điều khiển và c
 giữa agent đề xuất, baseline Hung và các ablation (xem 06_baselines.md).
 
 Trường:
-- pos_action   : grad_guided (v3, phương án E1: bước β_n theo hướng grad R_hat + residual nhỏ)
+- pos_action   : pga_guided (v4, phương án E5: β_n · (đích PGA nhiều bước − t_n) + residual nhỏ)
+                 | grad_guided (v3, phương án E1: bước β_n theo hướng grad R_hat + residual nhỏ)
                  | displacement (Δ, Eq. (29) bản thảo — v1/v2) | absolute (vị trí đích, kiểu Hung Eq. (17))
                  | none (FPA)
 - bf_mode      : wmmse | mmse | raw (W lấy trực tiếp từ action, kiểu Hung)
@@ -19,9 +20,9 @@ from __future__ import annotations
 
 import copy
 
-# v3 (tác giả duyệt E1 + E2 + E4, 2026-11-07): pos_action mặc định = grad_guided.
-# Muốn quay về v2: env.interface_overrides: {pos_action: displacement}
-_PROPOSED = dict(pos_action="grad_guided", bf_mode="wmmse", use_mu_action=True, use_margin=True,
+# v4 (tác giả duyệt E5 + E6 + E7, 2026-11-07): pos_action mặc định = pga_guided.
+# v3: env.interface_overrides: {pos_action: grad_guided};  v2: {pos_action: displacement}
+_PROPOSED = dict(pos_action="pga_guided", bf_mode="wmmse", use_mu_action=True, use_margin=True,
                  rescale=True, reward_mode="proposed", obs_mode="proposed")
 
 INTERFACE_PRESETS: dict[str, dict] = {

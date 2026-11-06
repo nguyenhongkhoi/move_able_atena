@@ -30,7 +30,7 @@ from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, p
 from .channel import ChannelSampler, channels, error_covariance, field_response
 from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
                      rescale_chi, robust_leakage_amp, worst_case_dg0)
-from .gradient import grad_features, grad_unit_mag
+from .gradient import grad_features, grad_unit_mag, pga_target
 from .interfaces import resolve_interface
 from .positions import fpa_grid, move_and_repair
 
@@ -107,6 +107,13 @@ class CovertMAEnv:
         self.move_deadzone = float(ecfg.get("move_deadzone", 0.1))
         self._gdir: torch.Tensor | None = None      # hướng grad R_hat tại T hiện tại [B,N,2] (cache từ _obs)
         self.last_grad_time = 0.0
+        # v4 (tác giả duyệt E5+E6+E7, 2026-11-07): action vị trí dẫn bởi đích PGA nhiều bước
+        self.pga_iters = int(ecfg.get("pga_target_iters", 10))
+        self.pga_step = float(ecfg.get("pga_target_step", 0.05))
+        self.obs_target = bool(ecfg.get("obs_target", True)) and self.itf["obs_mode"] == "proposed"
+        self._tpga: torch.Tensor | None = None      # đích PGA tại T hiện tại [B,N,2] (cache từ _obs)
+        # True khi policy không đọc obs (baseline không học): bỏ qua gradient/đích PGA, điền 0
+        self.skip_obs_features = False
         self._dims()
 
     # ------------------------------------------------------------------ kích thước
@@ -117,13 +124,15 @@ class CovertMAEnv:
             self.obs_dim = 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4
             if self.obs_grad:
                 self.obs_dim += 3 * N                       # hướng (2N) + log độ lớn (N) của grad R_hat
+            if self.obs_target:
+                self.obs_dim += 2 * N + 1                   # (T_pga - T)/Δmax (2N) + mức tăng R_hat dự đoán (1)
         elif self.itf["obs_mode"] == "hung":
             # h_hat_k (k=0..K) + T + p_max + mu_a
             self.obs_dim = 2 * (K + 1) * N + 2 * N + 2
         else:
             raise ValueError(self.itf["obs_mode"])
         a = 0
-        if self.itf["pos_action"] == "grad_guided":
+        if self.itf["pos_action"] in ("grad_guided", "pga_guided"):
             a += 3 * N                                      # beta_n (N) + residual (2N)
         elif self.itf["pos_action"] != "none":
             a += 2 * N
@@ -217,7 +226,19 @@ class CovertMAEnv:
         out: dict = {"T_raw": None, "W_raw": None, "a_mu": None, "margin_db": None}
         i = 0
         pa = self.itf["pos_action"]
-        if pa == "grad_guided":
+        if pa == "pga_guided":
+            # Phương án E5 (v4, sửa Eq. (29)):
+            #   Δ_n = β_n · (t_n^PGA - t_n) + c · Δmax · a_n,   β_n = (1 + b_n)/2 ∈ [0,1]
+            #   t^PGA: đích leo dốc G bước nhỏ (giống hệt baseline PGA) tính từ thông tin AP có.
+            #   β = 1 -> đúng nước đi PGA; β = 0 -> đứng yên (cùng deadzone E2).
+            beta = 0.5 * (1.0 + a[:, i: i + N])[..., None]                     # [B,N,1]
+            res = a[:, i + N: i + 3 * N].reshape(B, N, 2)
+            i += 3 * N
+            tgt = self._tpga if self._tpga is not None else \
+                pga_target(self, self.T, self.pga_iters, self.pga_step)["T_target"]
+            d = beta * (tgt - self.T) + self.pos_residual * self.dmax * res
+            out["T_raw"] = self.T + self._deadzone(d)
+        elif pa == "grad_guided":
             # Phương án E1 (v3, sửa Eq. (29)):
             #   Δ_n = Δmax · ( β_n · ĝ_n + c · a_n ),  β_n = (1 + b_n)/2 ∈ [0,1]
             #   ĝ_n: hướng đơn vị của grad_{t_n} R_hat (đã có trong state, phương án A)
@@ -395,21 +416,38 @@ class CovertMAEnv:
                      g_n.real.reshape(B, -1), g_n.imag.reshape(B, -1),
                      h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1),
                      logb, cqi_db, age, p_n, mu_n]
-        # gradient tính MỘT lần/slot, dùng cho state (A) và hướng action vị trí (E1)
-        need_dir = self.itf["pos_action"] == "grad_guided" and self.antenna_mode != "fpa"
-        um = None
+        # gradient / đích PGA tính MỘT lần/slot, dùng chung cho state (A, E7) và action vị trí (E1, E5)
+        ma = self.antenna_mode != "fpa" and not self.skip_obs_features
+        need_dir = self.itf["pos_action"] == "grad_guided" and ma
+        need_tgt = (self.itf["pos_action"] == "pga_guided" or self.obs_target) and ma
+        um, pt = None, None
         self.last_grad_time = 0.0
-        if need_dir or (self.obs_grad and self.antenna_mode != "fpa"):
+        if need_dir or need_tgt or (self.obs_grad and ma):
             if self.timing:
                 self._sync()
                 t_g0 = time.perf_counter()
-            um = grad_unit_mag(self, self.T)
+            if need_tgt:
+                pt = pga_target(self, self.T, self.pga_iters, self.pga_step)
+                um = (pt["unit0"], pt["mag0"])                  # gradient tại T = bước 0 của ascent
+            else:
+                um = grad_unit_mag(self, self.T)
             if self.timing:
                 self._sync()
                 self.last_grad_time = time.perf_counter() - t_g0
         self._gdir = um[0] if (um is not None and need_dir) else None
+        self._tpga = pt["T_target"] if (pt is not None and self.itf["pos_action"] == "pga_guided") else None
         if self.itf["obs_mode"] != "hung" and self.obs_grad:
-            parts.append(grad_features(self, self.T, um))
+            if um is None:                                      # FPA hoặc skip_obs_features
+                parts.append(torch.zeros(B, 3 * self.N, dtype=torch.float64, device=self.device))
+            else:
+                parts.append(grad_features(self, self.T, um))
+        if self.obs_target:
+            if pt is None:                                      # FPA: không có đích
+                parts.append(torch.zeros(B, 2 * self.N + 1, dtype=torch.float64, device=self.device))
+            else:
+                gain = pt["rate_tgt"] - pt["rate0"]
+                parts += [((pt["T_target"] - self.T) / self.dmax).reshape(B, -1),
+                          (torch.sign(gain) * torch.log1p(gain.abs()))[:, None]]
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
         return obs

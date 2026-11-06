@@ -92,6 +92,26 @@ def test_evaluate_point_keys():
 
 
 # ----------------------------------------------------------------------------- TD3
+def test_pga_guided_target_equals_pga_baseline():
+    """E5 (v4): đích PGA trong env (state + action) trùng đúng nước đi của baseline PGA (cùng code ascent)."""
+    from pga.policy import PGAPolicy
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=8, device=DEVICE, seed=2)
+    env.reset(p_max_dBm=30)
+    assert env.itf["pos_action"] == "pga_guided" and env._tpga is not None
+    pol = PGAPolicy(cfg, DEVICE)
+    pol.G, pol.step = env.pga_iters, env.pga_step
+    assert torch.allclose(env._tpga, pol._ascent(env), atol=1e-10)
+    # β = 1 (b = +1), residual 0 -> T_raw = đích PGA (trừ anten trong deadzone đứng yên)
+    N = env.N
+    a = torch.zeros(env.B, env.act_dim, device=DEVICE)
+    a[:, :N] = 1.0
+    T_raw = env.action_to_controls(a)["T_raw"]
+    d = env._tpga - env.T
+    small = torch.linalg.vector_norm(d, dim=-1, keepdim=True) < env.move_deadzone * env.dmax
+    assert torch.allclose(T_raw, torch.where(small, env.T, env._tpga), atol=1e-12)
+
+
 def test_td3_update_runs():
     from hung_td3.td3 import TD3, ReplayBuffer
     cfg = load_config(DEFAULT_CONFIG.parents[3] / "code/base_line_code/configs/hung_td3.yaml")

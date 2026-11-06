@@ -14,6 +14,8 @@ from evaluation import evaluate_point
 
 
 class _ConstPolicy:
+    needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
+
     def __init__(self, a_mu: float, margin_db: float) -> None:
         self.a_mu, self.margin = float(a_mu), float(margin_db)
 

@@ -21,7 +21,7 @@ td3:
   policy_noise: 0.2
   noise_clip: 0.5
   policy_delay: 2
-  total_env_steps: 5760000       # = agent đề xuất: 300 iter × 128 env × 150 bước (CLAUDE.md mục 4)
+  total_env_steps: 2880000       # = agent đề xuất: 150 iter × 128 env × 150 bước (CLAUDE.md mục 4; v4: 300 -> 150)
   warmup_env_steps: 25600        # [CHƯA RÕ]
   grad_steps_per_vec_step: 16    # [CHƯA RÕ] 16 update / 128 transition (UTD 0.125)
   obs_norm: true
