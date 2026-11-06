@@ -1,0 +1,13 @@
+# B2 — PGA [Của tôi, Sec. 6.2 (iii)]: gradient ascent vị trí trên rate ước lượng, MMSE (26) + chi, mỗi slot
+_base_: ../../Rl_code/configs/default.yaml
+algo: pga
+trainer: none
+env:
+  antenna_mode: ma
+  interface: proposed
+pga:
+  mode: every_slot               # every_slot | hold
+  oracle: false
+  iters_per_slot: 10             # [CHƯA RÕ]
+  step_lambda: 0.05              # [CHƯA RÕ] bước (lambda), gradient chuẩn hóa từng anten
+  hold_move_slots_per_block: 5   # [CHƯA RÕ] chỉ dùng khi mode = hold

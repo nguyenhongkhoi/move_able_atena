@@ -1,0 +1,216 @@
+"""Unit test agent (LagPPO, TD3) và baseline (FPA-WMMSE, PGA, PGA-oracle, BSUM-PDA)."""
+from __future__ import annotations
+
+import os
+
+import torch
+
+from agents import LagPPO, compute_gae
+from common.config_manager import apply_smoke_test, load_config, set_by_dotted
+from common.paths import DEFAULT_CONFIG
+from envs import CovertMAEnv
+from evaluation import NetPolicy, evaluate_point
+
+DEVICE = torch.device(os.environ.get("TEST_DEVICE", "cpu"))
+
+
+def small_cfg(**over):
+    cfg = apply_smoke_test(load_config(DEFAULT_CONFIG))
+    for k, v in over.items():
+        set_by_dotted(cfg, k.replace("__", "."), v)
+    return cfg
+
+
+# ----------------------------------------------------------------------------- GAE / PPO
+def test_gae_terminal():
+    r = torch.ones(3, 1)
+    v = torch.zeros(3, 1)
+    d = torch.tensor([[0.0], [0.0], [1.0]])
+    adv, ret = compute_gae(r, v, torch.tensor([100.0]), d, gamma=0.5, lam=1.0)
+    # terminal -> không bootstrap 100: G = 1 + .5 + .25, 1 + .5, 1
+    assert torch.allclose(ret[:, 0], torch.tensor([1.75, 1.5, 1.0]))
+
+
+def test_ppo_ratio_is_one_before_first_update():
+    """Sanity check [Của tôi, Sec. 6.3]: obs/action/logp/value lưu khớp -> ratio = 1."""
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE, seed=0)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    obs = env.reset()
+    O, U, LP = [], [], []
+    for _ in range(env.N_s):
+        on = ag.norm(obs)
+        u, lp, vr, vc = ag.act(on)
+        obs, r, c, done, info = env.step(torch.tanh(u))
+        O.append(on), U.append(u), LP.append(lp)
+    M = len(O) * env.B
+    batch = {"obs": torch.cat(O), "u": torch.cat(U), "logp": torch.cat(LP),
+             "adv_r": torch.randn(M), "adv_c": torch.zeros(M), "ret_r": torch.randn(M), "ret_c": torch.zeros(M)}
+    st = ag.update(batch, check_ratio=True)
+    assert st["ratio_check"] < 1e-5
+    assert ag.dual_update(0.5) > 0 and ag.dual_update(0.0) >= 0
+
+
+def test_hung_ppo_has_single_critic():
+    cfg = small_cfg(env__interface="hung", ppo__lagrangian=False)
+    env = CovertMAEnv(cfg, n_envs=2, device=DEVICE)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    assert ag.vc is None and ag.dual_update(10.0) == 0.0
+
+
+def test_evaluate_point_keys():
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=1, device=DEVICE)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    m = evaluate_point(cfg, NetPolicy(ag.policy_action), 30.0, 0.0, 2, DEVICE)
+    for k in ("R_bar", "R_bar_raw", "viol_rate", "dep_min", "inference_time_ms", "R_end_block"):
+        assert k in m
+    assert m["viol_rate"] == 0.0 and m["R_bar"] <= m["R_bar_raw"] + 1e-9
+
+
+# ----------------------------------------------------------------------------- TD3
+def test_td3_update_runs():
+    from hung_td3.td3 import TD3, ReplayBuffer
+    cfg = load_config(DEFAULT_CONFIG.parents[3] / "code/base_line_code/configs/hung_td3.yaml")
+    cfg = apply_smoke_test(cfg)
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE)
+    ag = TD3(env.obs_dim, env.act_dim, cfg, DEVICE)
+    buf = ReplayBuffer(env.obs_dim, env.act_dim, 100)
+    obs = env.reset()
+    for _ in range(env.N_s):
+        a = ag.act(obs, 0.1)
+        obs2, r, c, done, info = env.step(a)
+        buf.add(obs, a, r, obs2, torch.zeros(env.B))
+        obs = obs2
+    assert len(buf) == 4 * env.N_s
+    for _ in range(4):
+        st = ag.update(buf.sample(16, DEVICE))
+    assert torch.isfinite(st["loss_q"])
+
+
+# ----------------------------------------------------------------------------- baseline không học
+def test_fpa_wmmse_policy():
+    from fpa_wmmse.policy import FPAWMMSEPolicy
+    cfg = small_cfg(env__antenna_mode="fpa")
+    pol = FPAWMMSEPolicy(cfg, DEVICE)
+    m = evaluate_point(cfg, pol, 30.0, 0.0, 2, DEVICE)
+    assert m["viol_rate"] == 0.0 and pol.a_mu in pol.grid
+
+
+def test_pga_and_oracle():
+    from pga.policy import PGAPolicy
+    cfg = small_cfg(pga__iters_per_slot=2)
+    for oracle in (False, True):
+        m = evaluate_point(cfg, PGAPolicy(cfg, DEVICE, oracle=oracle), 30.0, 0.0, 2, DEVICE)
+        assert m["viol_rate"] == 0.0 and m["R_bar"] >= 0.0
+    cfg = small_cfg(pga__mode="hold", pga__hold_move_slots_per_block=1, pga__iters_per_slot=2)
+    m = evaluate_point(cfg, PGAPolicy(cfg, DEVICE), 30.0, 0.0, 2, DEVICE)
+    assert m["viol_rate"] == 0.0
+
+
+def test_pda_and_zf_init():
+    from bsum_pda.pda import pda_beamformer, phi_beta, zf_covert_init
+    from envs.covert import leakage_true
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=8, device=DEVICE)
+    env.reset(p_max_dBm=30)
+    est = env.estimates()
+    W = zf_covert_init(est["Hc"], est["h0"], env.p_max, env.p_th)
+    assert torch.all(leakage_true(W, est["h0"]) <= env.p_th * (1 + 1e-9))
+    phi, beta = phi_beta(est["Hc"], W)
+    W2 = pda_beamformer(est["Hc"], est["h0"], W, phi, beta, env.p_max, env.p_th, S_max=30)
+    assert torch.isfinite(W2.abs()).all()
+
+
+def test_sca_curvature_is_upper_bound_and_monotone():
+    """Chặn độ cong L_f, L_g phải >= đạo hàm bậc hai thật theo mọi hướng; bước SCA không làm tăng f."""
+    from bsum_pda.pda import phi_beta, zf_covert_init
+    from bsum_pda.sca import curvature_bounds, f_and_g, sca_update_antenna
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=16, device=DEVICE, seed=3)
+    env.reset(p_max_dBm=30)
+    est = env.estimates()
+    W = zf_covert_init(est["Hc"], est["h0"], env.p_max, env.p_th)
+    phi, beta = phi_beta(est["Hc"], W)
+    rho, g, mask = env.geo.rho_hat, env.blocks.g_hat[:, 0], env.geo.path_mask
+    T = env.T.clone()
+    n = 1
+    Lf, Lg = curvature_bounds(T, n, W, phi, beta, rho, g, mask)
+    h = 1e-4
+    for _ in range(10):
+        u = torch.randn(env.B, 2, dtype=torch.float64)
+        u = u / u.norm(dim=-1, keepdim=True)
+        Tp, Tm = T.clone(), T.clone()
+        Tp[:, n] += h * u
+        Tm[:, n] -= h * u
+        f0, g0 = f_and_g(T, W, phi, beta, rho, g, mask)
+        fp, gp = f_and_g(Tp, W, phi, beta, rho, g, mask)
+        fm, gm = f_and_g(Tm, W, phi, beta, rho, g, mask)
+        d2f = (fp - 2 * f0 + fm) / h ** 2
+        d2g = (gp - 2 * g0 + gm) / h ** 2
+        assert torch.all(d2f <= Lf * (1 + 1e-3) + 1e-6)
+        assert torch.all(d2g <= Lg * (1 + 1e-3) + 1e-6)
+    f0, _ = f_and_g(T, W, phi, beta, rho, g, mask)
+    T1 = sca_update_antenna(T, n, W, phi, beta, rho, g, mask, env.p_th, env.A, env.d_min, 100)
+    f1, g1 = f_and_g(T1, W, phi, beta, rho, g, mask)
+    # MM: f(t1) <= cận trên(t1) <= cận trên(t0) = f(t0) (dung sai cho Dykstra hội tụ gần đúng)
+    assert torch.all(f1 <= f0 + 1e-3 * (1 + f0.abs()))
+
+
+def _sca_setup(seed=3, B=16):
+    from bsum_pda.pda import phi_beta, zf_covert_init
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=B, device=DEVICE, seed=seed)
+    env.reset(p_max_dBm=30)
+    est = env.estimates()
+    W = zf_covert_init(est["Hc"], est["h0"], env.p_max, env.p_th)
+    phi, beta = phi_beta(est["Hc"], W)
+    return env, W, phi, beta, env.geo.rho_hat, env.blocks.g_hat[:, 0], env.geo.path_mask
+
+
+def test_mao_curvature_is_valid_and_looser():
+    """H_f, H_g theo biên độ từng hạng tử của Mao: d2f/du2 <= u^T H u, và H_Mao ⪰ H_gộp."""
+    from bsum_pda.sca import curvature_matrices, f_and_g
+    env, W, phi, beta, rho, g, mask = _sca_setup()
+    T, n, h = env.T.clone(), 2, 1e-4
+    Hf, Hg = curvature_matrices(T, n, W, phi, beta, rho, g, mask, mao=True)
+    Hf2, Hg2 = curvature_matrices(T, n, W, phi, beta, rho, g, mask, mao=False)
+    assert torch.all(torch.linalg.eigvalsh(Hf - Hf2) >= -1e-9 * (1 + Hf.abs().amax()))
+    for _ in range(10):
+        u = torch.randn(env.B, 2, dtype=torch.float64)
+        u = u / u.norm(dim=-1, keepdim=True)
+        Tp, Tm = T.clone(), T.clone()
+        Tp[:, n] += h * u
+        Tm[:, n] -= h * u
+        f0, g0 = f_and_g(T, W, phi, beta, rho, g, mask)
+        fp, gp = f_and_g(Tp, W, phi, beta, rho, g, mask)
+        fm, gm = f_and_g(Tm, W, phi, beta, rho, g, mask)
+        qf = torch.einsum("bi,bij,bj->b", u, Hf, u)
+        qg = torch.einsum("bi,bij,bj->b", u, Hg, u)
+        assert torch.all((fp - 2 * f0 + fm) / h ** 2 <= qf * (1 + 1e-3) + 1e-6)
+        assert torch.all((gp - 2 * g0 + gm) / h ** 2 <= qg * (1 + 1e-3) + 1e-6)
+
+
+def test_sca_cvxpy_step_monotone_and_feasible():
+    """Bước SCA đúng Mao giải bằng cvxpy: f không tăng, leakage <= p_th (W ZF đã thỏa (6))."""
+    import pytest
+    pytest.importorskip("cvxpy")
+    from bsum_pda.sca import f_and_g, sca_update_antenna
+    env, W, phi, beta, rho, g, mask = _sca_setup(seed=5, B=8)
+    T = env.T.clone()
+    f0, _ = f_and_g(T, W, phi, beta, rho, g, mask)
+    T1 = sca_update_antenna(T, 1, W, phi, beta, rho, g, mask, env.p_th, env.A, env.d_min, solver="cvxpy")
+    f1, g1 = f_and_g(T1, W, phi, beta, rho, g, mask)
+    assert torch.all(f1 <= f0 + 1e-6 * (1 + f0.abs()))
+    assert torch.all(g1 <= env.p_th * (1 + 1e-5))
+    assert torch.all(T1 >= -1e-7) and torch.all(T1 <= env.A + 1e-7)
+
+
+def test_bsum_policy_ma_and_fpa():
+    import importlib.util
+    from bsum_pda.policy import BSUMPDAPolicy
+    solver = "cvxpy" if importlib.util.find_spec("cvxpy") else "dykstra"
+    for mode in ("ma", "fpa"):
+        cfg = small_cfg(env__antenna_mode=mode, bsum__solver=solver)
+        m = evaluate_point(cfg, BSUMPDAPolicy(cfg, DEVICE), 30.0, 0.0, 2, DEVICE)
+        assert m["viol_rate"] == 0.0 and m["R_bar"] >= 0.0

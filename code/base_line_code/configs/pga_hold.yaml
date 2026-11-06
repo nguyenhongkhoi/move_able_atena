@@ -1,0 +1,5 @@
+# B2' — PGA-hold [Của tôi, Sec. 6.2 (iv)]: chỉ di chuyển ở H slot đầu mỗi block rồi giữ yên
+_base_: pga.yaml
+algo: pga_hold
+pga:
+  mode: hold

@@ -1,0 +1,13 @@
+# Cài cho MÁY CHẠY có GPU NVIDIA — phiên bản ghim cố định để tái lập kết quả.
+# Yêu cầu: Python 3.10–3.12, driver NVIDIA >= 570 (CUDA 12.8).
+# Dùng được cho RTX 50xx (Blackwell, vd 5060 Ti — BẮT BUỘC cu128) và RTX 40xx/30xx.
+# Cài:  pip install -r code/requirements-gpu.txt
+# Máy chỉ có RTX 30/40 với driver cũ (< 570): đổi cu128 -> cu121 và torch==2.5.1+cu121.
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.7.1+cu128
+numpy==1.26.4
+pyyaml==6.0.2
+matplotlib==3.9.2
+tqdm==4.66.5
+pytest==8.3.3
+cvxpy==1.5.3

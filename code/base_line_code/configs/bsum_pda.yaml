@@ -1,0 +1,18 @@
+# B4 — BSUM-PDA [Gốc-Mao, Alg. 1–2], dùng như [Của tôi, Sec. 6.2]; antenna_mode fpa -> FPA-PDA của Mao
+_base_: ../../Rl_code/configs/default.yaml
+algo: bsum_pda
+trainer: none
+env:
+  antenna_mode: ma
+  interface: proposed            # W do PDA tính, môi trường áp rescaling chi robust (06_baselines.md)
+bsum:
+  pda_penalty_init: 0.05         # varrho [Gốc-Mao, Sec. IV]
+  pda_kappa: 1.1                 # kappa  [Gốc-Mao, Sec. IV]
+  tol: 1.0e-3                    # [Gốc-Mao, Alg. 1–2]
+  S_max: 50                      # [CHƯA RÕ]
+  M_max: 10                      # [CHƯA RÕ] (06_baselines.md đề xuất 30; giảm để tiết kiệm thời gian)
+  solver: cvxpy                  # cvxpy: cận trên đúng Mao (20)–(27) + giải (29) bằng cvxpy (thay CVX) — CHẬM
+                                 # dykstra: bản nhanh, cận đẳng hướng (không đúng Mao), chỉ để thử
+  dykstra_iters: 50              # chỉ dùng khi solver = dykstra
+  slot_pda_iters: 10             # [Đề xuất] mỗi slot tinh chỉnh W bằng PDA (warm start) tại vị trí hiện tại
+  motion: track                  # đi dần tới T* với Delta_max (tác giả chốt)

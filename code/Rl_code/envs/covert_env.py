@@ -1,0 +1,377 @@
+"""Môi trường vector hóa: MA-assisted multiuser covert communication với CSI không hoàn hảo.
+
+MỘT bản duy nhất, dùng chung cho model đề xuất + mọi baseline + ablation (CLAUDE.md mục 3).
+Thiết kế chi tiết: idea_structure_RL_model/02_mdp_design.md.
+
+API (kiểu Gym, batched B instance, tensor PyTorch):
+    env = CovertMAEnv(cfg, n_envs=128, device="cuda", seed=0)
+    obs = env.reset(seed=None, p_max_dBm=None, mu_a=None)        # [B, obs_dim] float32
+    obs, reward, cost, done, info = env.step(action)             # action [B, act_dim] ∈ [-1, 1]
+    # baseline không học điều khiển trực tiếp:
+    obs, reward, cost, done, info = env.step_controls(T_raw=..., W_raw=..., a_mu=..., margin_db=...)
+
+Quy ước:
+- Kênh chuẩn hóa theo sigma (h~ = h / sigma) -> noise = 1; p_max và ||W||_F^2 tính bằng W;
+  leakage P_w = ||W^H h~0||^2 và p_th đều là tỉ số so với sigma^2.
+- Vị trí anten theo đơn vị bước sóng lambda.
+- Mọi realization ngẫu nhiên của 1 episode (hình học + path gain của MỌI block) được rút
+  ngay lúc reset() từ `torch.Generator` riêng -> mọi thuật toán gặp CÙNG kênh khi cùng seed
+  (common random numbers), bất kể hành động.
+"""
+from __future__ import annotations
+
+import math
+import time
+
+import torch
+
+from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, project_power,
+                          sinr, wmmse)
+from .channel import ChannelSampler, channels, error_covariance, field_response
+from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
+                     rescale_chi, robust_leakage_amp, worst_case_dg0)
+from .interfaces import resolve_interface
+from .positions import fpa_grid, move_and_repair
+
+
+def _resolve_device(device) -> torch.device:
+    if device in (None, "", "auto"):
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
+class CovertMAEnv:
+    """Xem docstring module."""
+
+    def __init__(self, cfg: dict, n_envs: int | None = None, device=None, seed: int = 0) -> None:
+        self.cfg = cfg
+        s, tcfg, pcfg = cfg["system"], cfg["time"], cfg["power"]
+        bcfg, rcfg, ccfg = cfg["beamforming"], cfg["repair"], cfg["csi"]
+        ecfg = cfg.get("env", {})
+        self.itf = resolve_interface(ecfg)
+        self.antenna_mode = ecfg.get("antenna_mode", "ma")
+        self.device = _resolve_device(device if device is not None else
+                                      (cfg.get("runtime") or {}).get("device", "auto"))
+        self.B = int(n_envs if n_envs is not None else ecfg.get("n_envs", 1))
+
+        # ---- hệ thống
+        self.N, self.K = int(s["N"]), int(s["K"])
+        self.sampler = ChannelSampler(cfg, self.device)
+        self.L = self.sampler.L
+        self.A = float(s["region_A"])
+        self.d_min = float(s["d_min"])
+        self.dmax = float(s["delta_max"])
+        self.varsigma_m = float(s["varsigma_m"])
+        # ---- thời gian
+        self.N_s, self.T_b = int(tcfg["N_s"]), int(tcfg["T_b"])
+        self.n_blocks = int(math.ceil(self.N_s / self.T_b))
+        self.keep_positions_default = bool(tcfg.get("keep_positions", True))
+        # ---- covert [Eq. (12)–(13)]
+        self.tau = float(s["tau_noise"])
+        self.eps_c = float(s["eps_covert"])
+        self.sw2 = 10.0 ** ((float(s["warden_noise_nominal_dBm"]) - float(s["noise_dBm"])) / 10.0)
+        self.p_th = p_threshold(self.tau, self.eps_c, self.sw2)
+        self.lemma1_bound = lemma1_validity_bound(self.tau, self.sw2)
+        self.noise_w = self.sampler.noise_w
+        # ---- công suất
+        self.p_train_range = tuple(float(x) for x in pcfg["p_max_train_dBm"])
+        # ---- beamforming
+        self.wmmse_iters = int(bcfg["wmmse_iters"])
+        self.mu_log_span = float(bcfg["mu_w_log_span"])
+        self.margin_max = float(bcfg["margin_max_dB"])
+        self.bisection_steps = int(bcfg.get("bisection_steps", 40))
+        # ---- repair
+        self.I_rep = int(rcfg["I_rep"])
+        self.rho_rep = float(rcfg["rho_rep"])
+        # ---- sai số góc
+        self.mu_a_default = float(ccfg.get("mu_a", 0.0))
+        rng = ccfg.get("mu_a_train_range")
+        self.mu_a_train_range = tuple(float(x) for x in rng) if rng else None
+        self.mu_a_scale = float(ccfg.get("mu_a_obs_scale", 0.35))
+        self.warden_err_mode = self.sampler.warden_err_mode
+
+        self.gen = torch.Generator(device=self.device)
+        self.gen.manual_seed(int(seed))
+        self.fpa_positions = fpa_grid(self.N, self.A, float(s.get("fpa_spacing", 0.5)), self.device)
+
+        self.T: torch.Tensor | None = None
+        self.t = 0
+        # đo thời gian phía AP (beamforming + rescaling) khi đánh giá -> inference_time_ms
+        self.timing = False
+        self.last_bf_time = 0.0
+        self._dims()
+
+    # ------------------------------------------------------------------ kích thước
+    def _dims(self) -> None:
+        N, K, L = self.N, self.K, self.L
+        if self.itf["obs_mode"] == "proposed":
+            # 2N + 2(K+1)L (rho_hat) + 2(K+1)L (g_hat) + 2(K+1)N (h_hat) + (K+1) + K + 1 + 1 + 1
+            self.obs_dim = 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4
+        elif self.itf["obs_mode"] == "hung":
+            # h_hat_k (k=0..K) + T + p_max + mu_a
+            self.obs_dim = 2 * (K + 1) * N + 2 * N + 2
+        else:
+            raise ValueError(self.itf["obs_mode"])
+        a = 0
+        if self.itf["pos_action"] != "none":
+            a += 2 * N
+        if self.itf["bf_mode"] == "raw":
+            a += 2 * N * K
+        if self.itf["use_mu_action"]:
+            a += 1
+        if self.itf["use_margin"]:
+            a += 1
+        self.act_dim = a
+
+    # ------------------------------------------------------------------ reset
+    def reset(self, seed: int | None = None, p_max_dBm: float | None = None,
+              mu_a: float | None = None, keep_positions: bool | None = None) -> torch.Tensor:
+        """Bắt đầu episode mới.
+
+        - seed: đặt lại generator (dùng khi đánh giá để mọi thuật toán gặp cùng kênh).
+        - p_max_dBm: None -> rút U[p_train_range] mỗi instance (lúc train) [Của tôi, Sec. 5.2].
+        - mu_a: None -> rút U[mu_a_train_range] nếu có (agent robust), ngược lại csi.mu_a.
+        - keep_positions: None -> time.keep_positions. Episode đầu luôn từ lưới FPA
+          (tác giả chốt); các episode sau giữ vị trí cuối episode trước.
+        """
+        B, dev = self.B, self.device
+        if seed is not None:
+            self.gen.manual_seed(int(seed))
+        if p_max_dBm is None:
+            lo, hi = self.p_train_range
+            p_dbm = lo + (hi - lo) * torch.rand(B, generator=self.gen, device=dev, dtype=torch.float64)
+        else:
+            p_dbm = torch.full((B,), float(p_max_dBm), dtype=torch.float64, device=dev)
+        if mu_a is None and self.mu_a_train_range is not None:
+            lo, hi = self.mu_a_train_range
+            mu = lo + (hi - lo) * torch.rand(B, generator=self.gen, device=dev, dtype=torch.float64)
+        else:
+            mu = torch.full((B,), float(self.mu_a_default if mu_a is None else mu_a),
+                            dtype=torch.float64, device=dev)
+        self.p_max_dBm = p_dbm
+        # Công suất phát theo W. Kênh đã chia cho sigma nên SINR = |h~^H w|^2 / (... + 1):
+        # KHÔNG chia p_max cho sigma^2 lần nữa.
+        self.p_max = 10.0 ** ((p_dbm - 30.0) / 10.0)
+        self.geo = self.sampler.sample_geometry(B, self.gen, mu)
+        self.blocks = self.sampler.sample_blocks(self.geo, self.n_blocks, self.gen)
+
+        keep = self.keep_positions_default if keep_positions is None else keep_positions
+        if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
+            self.T = self.fpa_positions[None].expand(B, -1, -1).clone()
+        self.t = 0
+        # CQI ban đầu: SINR ước lượng với MMSE (mu_ref) đã rescale tại T^0 [Đề xuất]
+        est = self.estimates()
+        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], est["mu_ref"], self.p_max)
+        W, _ = rescale_chi(W0, est["h0"], est["F0"], est["eps_g"],
+                           torch.full_like(self.p_max, self.p_th))
+        self.W_prev = W
+        self.cqi = sinr(est["Hc"], W)
+        return self._obs()
+
+    # ------------------------------------------------------------------ kênh
+    @property
+    def block_idx(self) -> int:
+        return min(self.t // self.T_b, self.n_blocks - 1)
+
+    def estimates(self, T: torch.Tensor | None = None) -> dict:
+        """Mọi thứ AP biết tại vị trí T (mặc định vị trí hiện tại) cho block hiện tại."""
+        T = self.T if T is None else T
+        b = self.block_idx
+        g_hat = self.blocks.g_hat[:, b]                                   # [B,K+1,L]
+        F = field_response(T, self.geo.rho_hat, self.geo.path_mask)      # [B,K+1,L,N]
+        h = channels(F, g_hat)                                            # [B,K+1,N]
+        Sig = error_covariance(F[:, 1:], self.geo.omega[:, 1:], self.sampler.nu)   # [B,K,N,N]
+        eps_g = self.blocks.eps_g[:, b]
+        G0 = gamma0(h[:, 0], F[:, 0], eps_g)
+        Hc = h[:, 1:]                                                     # [B,K,N]
+        H = Hc.transpose(1, 2)                                            # [B,N,K]
+        return {"F": F, "Hc": Hc, "H": H, "h0": h[:, 0], "F0": F[:, 0], "Sigma_k": Sig,
+                "eps_g": eps_g, "G0": G0, "mu_ref": mu_reference(H, G0), "g_hat": g_hat}
+
+    def truth(self, T: torch.Tensor | None = None) -> dict:
+        """Kênh thật (chỉ simulator / PGA-oracle được dùng)."""
+        T = self.T if T is None else T
+        b = self.block_idx
+        g = self.blocks.g_true[:, b]
+        F = field_response(T, self.geo.rho, self.geo.path_mask)
+        h = channels(F, g)
+        return {"F": F, "Hc": h[:, 1:], "H": h[:, 1:].transpose(1, 2), "h0": h[:, 0],
+                "F0": F[:, 0], "g": g}
+
+    # ------------------------------------------------------------------ action -> điều khiển
+    def action_to_controls(self, action: torch.Tensor) -> dict:
+        a = action.to(device=self.device, dtype=torch.float64).clamp(-1.0, 1.0)
+        B, N, K = self.B, self.N, self.K
+        out: dict = {"T_raw": None, "W_raw": None, "a_mu": None, "margin_db": None}
+        i = 0
+        if self.itf["pos_action"] != "none":
+            a_pos = a[:, i: i + 2 * N].reshape(B, N, 2)
+            i += 2 * N
+            if self.itf["pos_action"] == "displacement":
+                out["T_raw"] = self.T + self.dmax / math.sqrt(2.0) * a_pos      # Eq. (29)
+            elif self.itf["pos_action"] == "absolute":
+                out["T_raw"] = 0.5 * (a_pos + 1.0) * self.A                     # [Gốc-Hung, Eq. (17)]
+            else:
+                raise ValueError(self.itf["pos_action"])
+        if self.itf["bf_mode"] == "raw":
+            aw = a[:, i: i + 2 * N * K].reshape(B, N, K, 2)
+            i += 2 * N * K
+            # [bộ khả thi] W = sqrt(p_max/(N K)) (Re + j Im), sau đó chiếu vào (C1)
+            scale = torch.sqrt(self.p_max / (N * K))[:, None, None]
+            out["W_raw"] = torch.complex(aw[..., 0], aw[..., 1]) * scale
+        if self.itf["use_mu_action"]:
+            out["a_mu"] = a[:, i]
+            i += 1
+        if self.itf["use_margin"]:
+            out["margin_db"] = 0.5 * self.margin_max * (1.0 + a[:, i])            # Eq. (29)
+            i += 1
+        assert i == self.act_dim, (i, self.act_dim)
+        return out
+
+    def step(self, action: torch.Tensor):
+        return self.step_controls(**self.action_to_controls(action))
+
+    # ------------------------------------------------------------------ một slot
+    def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
+                      a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
+                      rescale: bool | None = None, bf_mode: str | None = None,
+                      W_fixed: torch.Tensor | None = None):
+        """Thực hiện một slot với điều khiển tường minh.
+
+        - T_raw: vị trí thô mong muốn [B,N,2] (None = giữ nguyên); luôn đi qua chiếu + Δmax + repair.
+        - W_raw: beamformer từ action (bf_mode raw) -> chỉ chiếu (C1).
+        - W_fixed: beamformer do baseline tự tính (vd PDA) -> chiếu (C1).
+        - a_mu: [-1,1] -> mu_w (mặc định 0 -> mu_ref); margin_db: [0, m_max] (mặc định 0).
+        - rescale: None -> theo interface.
+        """
+        assert self.t < self.N_s, "Episode đã kết thúc, gọi reset()"
+        B, dev = self.B, self.device
+        T_prev = self.T
+        # 1) Vị trí: chiếu vào M, Δmax, repair [Của tôi, Sec. 5.2]
+        if T_raw is None or self.antenna_mode == "fpa":
+            T_new, rep = T_prev, torch.zeros(B, dtype=torch.float64, device=dev)
+        else:
+            T_new, rep = move_and_repair(T_prev, T_raw.to(torch.float64), self.A, self.d_min,
+                                         self.dmax, self.I_rep)
+        disp = torch.linalg.vector_norm(T_new - T_prev, dim=-1).amax(-1)
+        eta = 1.0 - self.varsigma_m * disp / self.dmax                      # Eq. (10)
+
+        # 2) Beamformer trên kênh ước lượng
+        if self.timing:
+            self._sync()
+            t_bf0 = time.perf_counter()
+        est = self.estimates(T_new)
+        a_mu_t = torch.zeros(B, dtype=torch.float64, device=dev) if a_mu is None else a_mu.to(torch.float64)
+        mu_w = mu_from_action(a_mu_t, est["mu_ref"], self.mu_log_span)
+        mode = bf_mode or self.itf["bf_mode"]
+        if W_fixed is not None:
+            W0 = project_power(W_fixed.to(torch.complex128), self.p_max)
+        elif W_raw is not None:
+            W0 = project_power(W_raw.to(torch.complex128), self.p_max)
+        elif mode == "wmmse":
+            W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
+                       self.wmmse_iters, self.bisection_steps)
+        elif mode == "mmse":
+            W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
+        else:
+            raise ValueError(f"bf_mode={mode} cần W_raw/W_fixed")
+
+        # 3) Rescaling chi với p_th^eff = p_th 10^{-m/10} [Eq. (17), (29)]
+        m_db = torch.zeros(B, dtype=torch.float64, device=dev) if margin_db is None else margin_db.to(torch.float64)
+        p_eff = self.p_th * 10.0 ** (-m_db / 10.0)
+        do_rescale = self.itf["rescale"] if rescale is None else rescale
+        if do_rescale:
+            W, chi = rescale_chi(W0, est["h0"], est["F0"], est["eps_g"], p_eff)
+        else:
+            W, chi = W0, torch.ones(B, dtype=torch.float64, device=dev)
+        if self.timing:
+            self._sync()
+            self.last_bf_time = time.perf_counter() - t_bf0
+
+        # 4) Đánh giá trên kênh THẬT [Eq. (9)–(11)]
+        tr = self.truth(T_new)
+        h0_true = tr["h0"]
+        if self.warden_err_mode == "worst":
+            dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
+            h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
+        gam = sinr(tr["Hc"], W)
+        rate = torch.log2(1.0 + gam).sum(-1)
+        R_sum = eta * rate
+        P_true = leakage_true(W, h0_true)
+        P_bar = robust_leakage_amp(W, est["h0"], est["F0"], est["eps_g"]) ** 2
+        c3_ok = P_bar <= self.p_th * (1.0 + 1e-6)
+
+        # 5) Reward / cost [Eq. (30)] hoặc [Gốc-Hung, Eq. (18)]
+        if self.itf["reward_mode"] == "proposed":
+            reward = R_sum - self.rho_rep * rep
+        elif self.itf["reward_mode"] == "zero_if_violate":
+            reward = torch.where(c3_ok, R_sum, torch.zeros_like(R_sum))
+        else:
+            raise ValueError(self.itf["reward_mode"])
+        cost = torch.relu(P_true - self.p_th) / self.p_th
+
+        dep = dep_min(P_true, self.tau, self.sw2)
+        dep_valid = P_true <= self.lemma1_bound
+        viol = P_true > self.p_th * (1 + 1e-9)
+        info = {
+            # R_sum_covert: rate chỉ được tính ở slot thỏa covert thật (P_w^true <= p_th) —
+            # metric chính khi so sánh (eval.rate_metric = covert), xem DEVIATIONS.
+            "R_sum": R_sum, "R_sum_covert": torch.where(viol, torch.zeros_like(R_sum), R_sum),
+            "sum_rate": rate, "eta_mov": eta, "rep_frac": rep,
+            # dung sai 1e-9 tương đối: chỉ để bỏ qua sai số làm tròn khi (C3) chặt
+            "P_w_true": P_true, "P_w_bar": P_bar, "chi": chi, "viol": viol,
+            "dep": dep, "dep_valid": dep_valid, "c3_ok_est": c3_ok,
+            "mu_w_log10_rel": torch.log10((mu_w / est["mu_ref"]).clamp_min(1e-300)),
+            "margin_dB": m_db, "p_max_dBm": self.p_max_dBm, "mu_a": self.geo.mu_a,
+            "disp_max": disp,
+        }
+
+        # 6) Cập nhật trạng thái
+        self.T = T_new
+        self.W_prev = W
+        self.cqi = sinr(est["Hc"], W)              # CQI = SINR ƯỚC LƯỢNG (tác giả chốt)
+        self.t += 1
+        info["block_end"] = (self.t % self.T_b == 0) or (self.t == self.N_s)
+        done = self.t >= self.N_s
+        obs = self._obs()
+        return obs, reward.float(), cost.float(), done, info
+
+    # ------------------------------------------------------------------ observation
+    def _obs(self) -> torch.Tensor:
+        """Observation tại đầu slot kế tiếp (02_mdp_design.md mục 5)."""
+        B = self.B
+        est = self.estimates()                                   # block hiện tại, vị trí T^{t-1}
+        sqb = torch.sqrt(self.geo.beta).clamp_min(1e-300)        # [B,K+1]
+        h_n = torch.cat([est["h0"][:, None], est["Hc"]], dim=1) / sqb[..., None]   # [B,K+1,N]
+        T_n = (self.T / self.A).reshape(B, -1)
+        p_n = ((self.p_max_dBm - 12.5) / 17.5)[:, None]
+        mu_n = (self.geo.mu_a / self.mu_a_scale)[:, None]
+        if self.itf["obs_mode"] == "hung":
+            parts = [T_n, h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1), p_n, mu_n]
+        else:
+            g_n = est["g_hat"] / sqb[..., None]                              # [B,K+1,L]
+            logb = (10.0 * torch.log10(self.geo.beta.clamp_min(1e-300)) / 20.0)
+            cqi_db = (10.0 * torch.log10(self.cqi.clamp_min(1e-3))).clamp(-30.0, 60.0) / 20.0
+            age = torch.full((B, 1), (self.t % self.T_b) / self.T_b, dtype=torch.float64, device=self.device)
+            parts = [T_n, self.geo.rho_hat.reshape(B, -1),
+                     g_n.real.reshape(B, -1), g_n.imag.reshape(B, -1),
+                     h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1),
+                     logb, cqi_db, age, p_n, mu_n]
+        obs = torch.cat(parts, dim=-1).float()
+        assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
+        return obs
+
+    # ------------------------------------------------------------------ tiện ích
+    def _sync(self) -> None:
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+
+    def state_dict(self) -> dict:
+        """Trạng thái cần lưu để --resume giữ đúng vị trí anten và generator."""
+        return {"T": None if self.T is None else self.T.cpu(), "gen": self.gen.get_state()}
+
+    def load_state_dict(self, d: dict) -> None:
+        if d.get("T") is not None:
+            self.T = d["T"].to(self.device)
+        if d.get("gen") is not None:
+            self.gen.set_state(d["gen"])

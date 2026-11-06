@@ -1,0 +1,10 @@
+# B5 — Hung-PPO [Gốc-Hung, Sec. III]: cài lại MDP của Hung trên môi trường covert.
+# !!! Hung KHÔNG nêu hyper-param PPO / mạng -> dùng bộ khả thi = bộ của agent đề xuất (khối ppo, network).
+# !!! Có thể train lại với bộ khác: --set ppo.lr=3e-4 --set network.actor_hidden=[512,512] ...
+_base_: ../../Rl_code/configs/default.yaml
+algo: hung_ppo
+trainer: ppo
+env:
+  interface: hung                # action {W, x} tuyệt đối, reward = 0 khi vi phạm, không rescale
+ppo:
+  lagrangian: false              # PPO thường, 1 critic [Gốc-Hung, Eq. (19)–(23)]

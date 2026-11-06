@@ -1,0 +1,27 @@
+# B6 — Hung-TD3: đại diện họ DDPG/TD3 trong [Gốc-Hung, Sec. IV], cùng MDP với Hung-PPO.
+# !!! Hung KHÔNG nêu hyper-param TD3 -> bộ khả thi theo bài TD3 gốc (Fujimoto et al., 2018) [Đề xuất].
+# !!! Có thể train lại với bộ khác qua --set td3.<khóa>=<giá trị>.
+_base_: ../../Rl_code/configs/default.yaml
+algo: hung_td3
+trainer: td3
+env:
+  interface: hung
+td3:
+  actor_hidden: [256, 256]
+  critic_hidden: [256, 256]
+  activation: relu
+  lr_actor: 3.0e-4
+  lr_critic: 3.0e-4
+  gamma_disc: 0.99               # = agent đề xuất
+  tau_polyak: 0.005
+  batch_size: 256
+  buffer_size: 1000000
+  buffer_device: cpu             # cpu (RAM) | cuda (nếu VRAM đủ)
+  expl_noise: 0.1
+  policy_noise: 0.2
+  noise_clip: 0.5
+  policy_delay: 2
+  total_env_steps: 5760000       # = agent đề xuất: 300 iter × 128 env × 150 bước (CLAUDE.md mục 4)
+  warmup_env_steps: 25600        # [CHƯA RÕ]
+  grad_steps_per_vec_step: 16    # [CHƯA RÕ] 16 update / 128 transition (UTD 0.125)
+  obs_norm: true

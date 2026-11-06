@@ -1,0 +1,6 @@
+# B3 — PGA-oracle [Của tôi, Sec. 6.2 (v)]: như PGA nhưng dùng CSI HOÀN HẢO (cận tham chiếu)
+# pga.mode được run_experiments đặt theo bản PGA thắng (results/baseline_selection.csv)
+_base_: pga.yaml
+algo: pga_oracle
+pga:
+  oracle: true

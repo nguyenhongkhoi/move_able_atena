@@ -1,0 +1,5 @@
+# Ablation [Của tôi, Sec. 5.2, 6.2] — chỉ chạy MA, cấu hình mặc định
+_base_: default.yaml
+algo: abl_no_margin
+env:
+  interface: abl_no_margin

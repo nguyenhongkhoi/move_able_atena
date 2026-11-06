@@ -1,0 +1,143 @@
+# =====================================================================
+# Cấu hình mặc định — sinh từ idea_structure_RL_model/05_hyperparameters.yaml
+# Nguồn: [Của tôi] bài Thinh | [Gốc-Mao] | [Gốc-Hung] | [CHƯA RÕ] đề xuất | [Đề xuất]
+# Độ dài theo bước sóng lambda; công suất dBm.
+# =====================================================================
+algo: lagppo                     # tên thuật toán (thư mục results/<algo>_<antenna_mode>/)
+trainer: ppo                     # ppo | td3 | none (baseline không học)
+experiment: default              # tên kịch bản (default | N4 | N8 | L3 ... | mu_robust)
+seed: 0
+
+system:
+  wavelength_m: 0.1              # [Của tôi, Table 1] = [Gốc-Mao]
+  N: 6                           # sweep {4,6,8} (tác giả chốt)
+  K: 4                           # cố định (tác giả chốt)
+  L_users: 4                     # sweep L_k = L_0 ∈ {3..15} (tác giả chốt)
+  L_warden: 4
+  rician_k_dB: 5.0               # [Của tôi, Table 1]
+  region_A: 4.0                  # A = 4 lambda [Của tôi, Table 1]
+  d_min: 0.5                     # lambda/2 [Của tôi, Table 1]
+  delta_max: 0.25                # [Của tôi, Table 1]
+  varsigma_m: 0.3                # [Của tôi, Table 1]
+  fpa_spacing: 0.5               # [CHƯA RÕ] bước lưới FPA
+  d_user_range_m: [200.0, 300.0] # [Của tôi, Table 1]
+  d_warden_range_m: [300.0, 450.0]  # độc lập với user, đủ xa (tác giả chốt); [CHƯA RÕ] giá trị
+  d_warden_fixed_m: null
+  pathloss_exp: 2.5              # [Của tôi, Table 1]
+  beta0: auto                    # (lambda/4pi)^2
+  noise_dBm: -90.0               # [Của tôi, Table 1]
+  warden_noise_nominal_dBm: -90.0
+  tau_noise: 1.5                 # [Của tôi, Table 1]
+  eps_covert: 0.05               # [Của tôi, Table 1]
+
+csi:
+  nu: 0.1                        # [Của tôi, Table 1]
+  delta0: 0.1                    # [Của tôi, Table 1]
+  warden_err_mode: ball          # ball | sphere | worst
+  angle_err_model: virtual_aod   # [Gốc-Mao, Sec. IV] (tác giả chốt)
+  mu_a: 0.0                      # agent mặc định
+  mu_a_train_range: null         # agent robust: [0.0, 0.35]
+  mu_a_obs_scale: 0.35
+  angle_err_users: true
+  angle_err_warden: true
+
+time:
+  N_s: 150                       # [Của tôi, Table 1]
+  T_b: 30                        # [Của tôi, Table 1]
+  keep_positions: true           # episode sau tiếp tục từ vị trí cuối (tác giả chốt)
+  terminal_at_Ns: true           # [CHƯA RÕ]
+
+power:
+  p_max_train_dBm: [-5.0, 30.0]  # [Của tôi, Table 1]
+  p_max_eval_dBm: [0, 5, 10, 15, 20, 25, 30]
+  summary_p_max_dBm: 30          # điểm p_max cho summary.csv / leaderboard
+
+beamforming:
+  wmmse_iters: 8                 # [Của tôi, Table 1]
+  mu_w_log_span: 3.0             # [Của tôi, Eq. (27)]
+  margin_max_dB: 10.0            # [Của tôi, Table 1]
+  bisection_steps: 40            # [CHƯA RÕ]
+
+repair:
+  I_rep: 5                       # [CHƯA RÕ]
+  rho_rep: 1.0                   # [CHƯA RÕ]
+
+env:
+  antenna_mode: ma               # ma | fpa (chạy cả hai — tác giả chốt)
+  interface: proposed            # proposed | hung | abl_no_rescale | abl_no_margin | abl_mmse | abl_full_action
+  interface_overrides: {}
+  n_envs: 128                    # [Của tôi, Sec. 5.3]
+
+cmdp:
+  d_c: 0.01                      # [Của tôi, Table 1]
+  alpha_lambda: 1.0              # [Của tôi, Table 1]
+  lambda_init: 0.0
+  Jc_estimator: mean_step_cost   # [CHƯA RÕ]
+
+ppo:
+  lagrangian: true               # false -> PPO thường (Hung-PPO, [Gốc-Hung, Eq. (19)–(23)])
+  reward_scale: 1.0              # [Đề xuất] nhân reward trước GAE (log vẫn ghi reward gốc)
+  checkpoint_every: 10           # lưu last.pt mỗi k iteration (cho --resume)
+  gamma_disc: 0.99               # [Của tôi, Table 1]
+  gae_omega: 0.95                # [Của tôi, Table 1]
+  clip_eps: 0.15                 # [Của tôi, Table 1]
+  lr: 1.0e-4                     # [Của tôi, Table 1]
+  lr_final_frac: 0.1             # [Của tôi, Table 1]
+  lr_schedule: linear            # [CHƯA RÕ]
+  n_iters: 300                   # [CHƯA RÕ]
+  n_epochs: 10                   # [CHƯA RÕ]
+  n_minibatches: 8               # [CHƯA RÕ]
+  value_coef: 0.5                # [CHƯA RÕ]
+  entropy_coef: 0.0              # [CHƯA RÕ]
+  max_grad_norm: 0.5             # [CHƯA RÕ]
+  adam_eps: 1.0e-5
+  adv_norm: true
+  obs_norm: true
+
+network:                         # [CHƯA RÕ] toàn bộ
+  actor_hidden: [256, 256]
+  critic_hidden: [256, 256]
+  activation: tanh
+  log_std_init: -0.5
+  ortho_init: true
+
+eval:
+  best_metric: R_bar
+  best_mode: max
+  best_requires_viol_le: 0.01
+  eval_every_iters: 10
+  n_eval_ep_during_train: 32
+  eval_p_max_during_train_dBm: [0, 10, 20, 30]
+  n_eval_ep_final: 200           # [CHƯA RÕ]
+  eval_seed_base: 100000
+  eval_batch: 50                 # số instance song song khi đánh giá (CỐ ĐỊNH cho mọi thuật toán)
+  final_sweeps: [p_max, N, L]    # ghi đè bởi --experiment (common/experiments.py)
+  rate_metric: covert            # covert: slot vi phạm P_w^true > p_th tính rate = 0 | raw
+  n_tune_ep: 50                  # FPA-WMMSE: số episode validation để chọn a_mu
+  tune_seed_offset: 1000000      # seed validation khác seed test
+
+sweeps:                          # tác giả chốt 2026-11-06 (K = 4 cố định)
+  N_values: [4, 6, 8]
+  L_values: [3, 5, 7, 9, 11, 13, 15]
+  mu_a_values: [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35]
+  eval_p_max_dBm: 30             # p_max cho các sweep N, L, mu_a
+
+runtime:
+  device: auto                   # máy chạy khác máy viết code (CLAUDE.md 6.1)
+  results_root: results
+  smoke_test:
+    n_envs: 4
+    n_iters: 2
+    N_s: 10
+    T_b: 5
+    n_eval_ep: 2
+    n_eval_ep_train: 2
+    eval_every_iters: 1
+    eval_batch: 2
+    n_tune_ep: 2
+    total_env_steps: 160         # TD3: 2 iteration × 4 env × 10 bước (+ warmup ngắn)
+    warmup_env_steps: 40
+    td3_batch_size: 32
+    S_max: 5
+    M_max: 2
+    pga_iters: 2
