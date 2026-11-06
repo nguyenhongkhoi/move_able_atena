@@ -34,12 +34,25 @@ def est_rate_and_grad(env, T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]
     return rate.detach(), torch.nan_to_num(g.detach(), nan=0.0, posinf=0.0, neginf=0.0)
 
 
-def grad_features(env, T: torch.Tensor) -> torch.Tensor:
-    """3N đặc trưng: hướng đơn vị (2N) + log(1 + độ lớn) (N) của gradient theo từng anten."""
-    B, N = T.shape[0], T.shape[1]
-    if env.antenna_mode == "fpa":
-        return torch.zeros(B, 3 * N, dtype=torch.float64, device=T.device)
+def grad_unit_mag(env, T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(hướng đơn vị [B,N,2], độ lớn [B,N,1]) của grad_T R_hat theo TỪNG anten.
+
+    Dùng chung cho state (phương án A) và action vị trí dẫn hướng gradient (phương án E1, v3).
+    """
     _, g = est_rate_and_grad(env, T)
     mag = torch.linalg.vector_norm(g, dim=-1, keepdim=True)            # [B,N,1]
     unit = torch.where(mag > 1e-12, g / mag.clamp_min(1e-12), torch.zeros_like(g))
+    return unit, mag
+
+
+def grad_features(env, T: torch.Tensor,
+                  unit_mag: tuple[torch.Tensor, torch.Tensor] | None = None) -> torch.Tensor:
+    """3N đặc trưng: hướng đơn vị (2N) + log(1 + độ lớn) (N) của gradient theo từng anten.
+
+    unit_mag: kết quả grad_unit_mag đã tính sẵn (tránh tính gradient 2 lần mỗi slot).
+    """
+    B, N = T.shape[0], T.shape[1]
+    if env.antenna_mode == "fpa":
+        return torch.zeros(B, 3 * N, dtype=torch.float64, device=T.device)
+    unit, mag = unit_mag if unit_mag is not None else grad_unit_mag(env, T)
     return torch.cat([unit.reshape(B, -1), torch.log1p(mag).reshape(B, -1)], dim=-1)

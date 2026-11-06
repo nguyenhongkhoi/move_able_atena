@@ -30,7 +30,7 @@ from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, p
 from .channel import ChannelSampler, channels, error_covariance, field_response
 from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
                      rescale_chi, robust_leakage_amp, worst_case_dg0)
-from .gradient import grad_features
+from .gradient import grad_features, grad_unit_mag
 from .interfaces import resolve_interface
 from .positions import fpa_grid, move_and_repair
 
@@ -102,6 +102,11 @@ class CovertMAEnv:
         self.last_bf_time = 0.0
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
+        # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
+        self.pos_residual = float(ecfg.get("pos_residual_scale", 0.25))
+        self.move_deadzone = float(ecfg.get("move_deadzone", 0.1))
+        self._gdir: torch.Tensor | None = None      # hướng grad R_hat tại T hiện tại [B,N,2] (cache từ _obs)
+        self.last_grad_time = 0.0
         self._dims()
 
     # ------------------------------------------------------------------ kích thước
@@ -118,7 +123,9 @@ class CovertMAEnv:
         else:
             raise ValueError(self.itf["obs_mode"])
         a = 0
-        if self.itf["pos_action"] != "none":
+        if self.itf["pos_action"] == "grad_guided":
+            a += 3 * N                                      # beta_n (N) + residual (2N)
+        elif self.itf["pos_action"] != "none":
             a += 2 * N
         if self.itf["bf_mode"] == "raw":
             a += 2 * N * K
@@ -209,15 +216,28 @@ class CovertMAEnv:
         B, N, K = self.B, self.N, self.K
         out: dict = {"T_raw": None, "W_raw": None, "a_mu": None, "margin_db": None}
         i = 0
-        if self.itf["pos_action"] != "none":
+        pa = self.itf["pos_action"]
+        if pa == "grad_guided":
+            # Phương án E1 (v3, sửa Eq. (29)):
+            #   Δ_n = Δmax · ( β_n · ĝ_n + c · a_n ),  β_n = (1 + b_n)/2 ∈ [0,1]
+            #   ĝ_n: hướng đơn vị của grad_{t_n} R_hat (đã có trong state, phương án A)
+            #   -> agent học KHI NÀO / ĐI BAO XA theo hướng tăng rate, residual c·a_n để sửa hướng.
+            beta = 0.5 * (1.0 + a[:, i: i + N])[..., None]                     # [B,N,1]
+            res = a[:, i + N: i + 3 * N].reshape(B, N, 2)
+            i += 3 * N
+            gdir = self._gdir if self._gdir is not None else grad_unit_mag(self, self.T)[0]
+            d = self.dmax * (beta * gdir + self.pos_residual * res)
+            out["T_raw"] = self.T + self._deadzone(d)
+        elif pa != "none":
             a_pos = a[:, i: i + 2 * N].reshape(B, N, 2)
             i += 2 * N
-            if self.itf["pos_action"] == "displacement":
-                out["T_raw"] = self.T + self.dmax / math.sqrt(2.0) * a_pos      # Eq. (29)
-            elif self.itf["pos_action"] == "absolute":
+            if pa == "displacement":
+                d = self.dmax / math.sqrt(2.0) * a_pos                         # Eq. (29)
+                out["T_raw"] = self.T + self._deadzone(d)
+            elif pa == "absolute":
                 out["T_raw"] = 0.5 * (a_pos + 1.0) * self.A                     # [Gốc-Hung, Eq. (17)]
             else:
-                raise ValueError(self.itf["pos_action"])
+                raise ValueError(pa)
         if self.itf["bf_mode"] == "raw":
             aw = a[:, i: i + 2 * N * K].reshape(B, N, K, 2)
             i += 2 * N * K
@@ -232,6 +252,16 @@ class CovertMAEnv:
             i += 1
         assert i == self.act_dim, (i, self.act_dim)
         return out
+
+    def _deadzone(self, d: torch.Tensor) -> torch.Tensor:
+        """Phương án E2 (v3): anten có ||Δ_n|| < δ·Δmax đứng yên (Δ_n = 0) -> không tốn overhead.
+
+        Chỉ áp cho action của agent (displacement / grad_guided); baseline gọi step_controls trực tiếp.
+        """
+        if self.move_deadzone <= 0.0:
+            return d
+        n = torch.linalg.vector_norm(d, dim=-1, keepdim=True)
+        return torch.where(n < self.move_deadzone * self.dmax, torch.zeros_like(d), d)
 
     def step(self, action: torch.Tensor):
         return self.step_controls(**self.action_to_controls(action))
@@ -339,6 +369,9 @@ class CovertMAEnv:
         info["block_end"] = (self.t % self.T_b == 0) or (self.t == self.N_s)
         done = self.t >= self.N_s
         obs = self._obs()
+        if self.timing:
+            # gradient (state + hướng action) là một phần quyết định của AP -> tính vào inference_time_ms
+            self.last_bf_time += self.last_grad_time
         return obs, reward.float(), cost.float(), done, info
 
     # ------------------------------------------------------------------ observation
@@ -362,8 +395,21 @@ class CovertMAEnv:
                      g_n.real.reshape(B, -1), g_n.imag.reshape(B, -1),
                      h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1),
                      logb, cqi_db, age, p_n, mu_n]
-            if self.obs_grad:
-                parts.append(grad_features(self, self.T))
+        # gradient tính MỘT lần/slot, dùng cho state (A) và hướng action vị trí (E1)
+        need_dir = self.itf["pos_action"] == "grad_guided" and self.antenna_mode != "fpa"
+        um = None
+        self.last_grad_time = 0.0
+        if need_dir or (self.obs_grad and self.antenna_mode != "fpa"):
+            if self.timing:
+                self._sync()
+                t_g0 = time.perf_counter()
+            um = grad_unit_mag(self, self.T)
+            if self.timing:
+                self._sync()
+                self.last_grad_time = time.perf_counter() - t_g0
+        self._gdir = um[0] if (um is not None and need_dir) else None
+        if self.itf["obs_mode"] != "hung" and self.obs_grad:
+            parts.append(grad_features(self, self.T, um))
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
         return obs

@@ -182,7 +182,8 @@ def test_obs_and_action_dims(N, L):
             assert env.obs_dim == 2 * (K + 1) * N + 2 * N + 2
         else:   # + 3N: gradient của rate ước lượng theo vị trí (phương án A)
             assert env.obs_dim == 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4 + 3 * N
-        pos = 0 if mode == "fpa" else 2 * N
+        # v3: proposed/abl_* dùng grad_guided (3N), Hung dùng vị trí tuyệt đối (2N)
+        pos = 0 if mode == "fpa" else (2 * N if itf == "hung" else 3 * N)
         exp = {"proposed": pos + 2, "hung": pos + 2 * N * K, "abl_full_action": pos + 2 * N * K,
                "abl_no_margin": pos + 1}[itf]
         assert env.act_dim == exp
@@ -192,9 +193,50 @@ def test_obs_and_action_dims(N, L):
 
 def test_default_dims_match_docs():
     env = make_env(B=1)
-    assert env.obs_dim == 182 and env.act_dim == 14            # 164 + 3N (gradient), 02_mdp_design.md mục 5
+    assert env.obs_dim == 182 and env.act_dim == 20            # 164 + 3N (gradient); act 3N + 2 (v3)
     env = make_env(B=1, env__obs_grad=False)
     assert env.obs_dim == 164
+    env = make_env(B=1, env__interface_overrides={"pos_action": "displacement"})
+    assert env.act_dim == 14                                   # v2
+
+
+def _split_action(env, beta, res, rest=0.0):
+    """Ghép action grad_guided: [b (N) | residual (2N) | a_mu | a_m]."""
+    N = env.N
+    return torch.cat([torch.full((env.B, N), float(beta)), torch.full((env.B, 2 * N), float(res)),
+                      torch.full((env.B, env.act_dim - 3 * N), float(rest))], dim=-1)
+
+
+def test_grad_guided_action_follows_gradient():
+    """E1: residual = 0 -> T_raw - T = Δmax β ĝ đúng hướng gradient đã cache trong state."""
+    from envs.gradient import grad_unit_mag
+    env = make_env(B=16, seed=3)
+    env.reset(p_max_dBm=30)
+    unit, _ = grad_unit_mag(env, env.T)
+    assert torch.allclose(env._gdir, unit)
+    ctrl = env.action_to_controls(_split_action(env, beta=0.0, res=0.0))     # b=0 -> β=0.5
+    d = ctrl["T_raw"] - env.T
+    expect = env.dmax * 0.5 * unit
+    expect = torch.where(torch.linalg.vector_norm(expect, dim=-1, keepdim=True) < env.move_deadzone * env.dmax,
+                         torch.zeros_like(expect), expect)
+    assert torch.allclose(d, expect, atol=1e-12)
+
+
+def test_deadzone_hold_gives_eta_one():
+    """E2: β = 0 và residual nhỏ -> mọi anten đứng yên, eta = 1, vị trí không đổi."""
+    env = make_env(B=8, seed=5)
+    env.reset(p_max_dBm=20)
+    T0 = env.T.clone()
+    # residual 0.2 -> ||Δ|| = 0.25·0.2·√2·Δmax ≈ 0.07 Δmax < 0.1 Δmax
+    _, _, _, _, info = env.step(_split_action(env, beta=-1.0, res=0.2))
+    assert torch.equal(env.T, T0)
+    assert torch.allclose(info["eta_mov"], torch.ones_like(info["eta_mov"]))
+    # đi hết bước theo gradient -> có di chuyển (eta < 1), TRỪ instance mà repair phải trả mọi anten
+    # về chỗ cũ (lưới FPA cách đúng d_min, bước Δmax làm các anten kề nhau va nhau) -> rep_frac > 0
+    _, _, _, _, info = env.step(_split_action(env, beta=1.0, res=0.0))
+    moved = info["eta_mov"] < 1.0
+    assert (moved | (info["rep_frac"] > 0)).all()
+    assert moved.double().mean() >= 0.5
 
 
 def test_gradient_feature_points_uphill():

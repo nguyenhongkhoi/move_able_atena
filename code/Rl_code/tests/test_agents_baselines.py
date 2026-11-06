@@ -51,6 +51,29 @@ def test_ppo_ratio_is_one_before_first_update():
     assert ag.dual_update(0.5) > 0 and ag.dual_update(0.0) >= 0
 
 
+def test_value_norm_returns_raw_scale():
+    """E4: critic học trên thang chuẩn hóa nhưng values()/act() trả return ở thang gốc."""
+    cfg = small_cfg()
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE, seed=0)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    assert ag.ret_rms is not None
+    on = ag.norm(env.reset())
+    M = 64
+    obs = on.repeat(M // on.shape[0], 1)
+    u, lp, _, _ = ag.act(obs)
+    ret = 500.0 + 50.0 * torch.randn(M, device=DEVICE)
+    batch = {"obs": obs, "u": u, "logp": lp, "adv_r": torch.randn(M, device=DEVICE),
+             "adv_c": torch.zeros(M, device=DEVICE), "ret_r": ret, "ret_c": torch.zeros(M, device=DEVICE)}
+    st = ag.update(batch)
+    assert abs(float(ag.ret_rms.mean) - 500.0) < 30.0
+    assert st["loss_v"] < 10.0                     # thang chuẩn hóa, không phải ~2500
+    vr, _ = ag.values(obs)
+    assert (vr - 500.0).abs().mean() < 150.0       # thang gốc
+    ag2 = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    ag2.load_state_dict(ag.state_dict())
+    assert torch.allclose(ag2.values(obs)[0], vr)
+
+
 def test_hung_ppo_has_single_critic():
     cfg = small_cfg(env__interface="hung", ppo__lagrangian=False)
     env = CovertMAEnv(cfg, n_envs=2, device=DEVICE)

@@ -36,6 +36,10 @@ class LagPPO:
         self.lr0 = float(p["lr"])
         self.opt = torch.optim.Adam(params, lr=self.lr0, eps=float(p.get("adam_eps", 1e-5)))
         self.obs_rms = RunningMeanStd(obs_dim, device) if p.get("obs_norm", True) else None
+        # Phương án E4 (v3): chuẩn hóa return cho critic V_r. v2: loss_v ~2500 (return 50–1200 do
+        # p_max ∈ U[-5,30] dBm) chiếm gần hết ngân sách clip_grad_norm chung -> gradient actor bị nén.
+        # V_r học trên thang chuẩn hóa; act()/values() trả về thang gốc để tính GAE.
+        self.ret_rms = RunningMeanStd(1, device, clip=1e9) if p.get("value_norm", True) else None
         self.lam = float(c.get("lambda_init", 0.0)) if self.lagrangian else 0.0
         self.alpha_lam = float(c.get("alpha_lambda", 1.0))
         self.d_c = float(c.get("d_c", 0.01))
@@ -50,19 +54,31 @@ class LagPPO:
         obs = obs.to(self.device)
         return self.obs_rms.normalize(obs) if self.obs_rms is not None else obs.float()
 
+    def _ret_std_mean(self) -> tuple[torch.Tensor, torch.Tensor]:
+        std = torch.sqrt(self.ret_rms.var + self.ret_rms.eps).float()
+        return std, self.ret_rms.mean.float()
+
+    def vr_raw(self, obs_n: torch.Tensor) -> torch.Tensor:
+        """V_r ở thang return gốc (bỏ chuẩn hóa nếu value_norm)."""
+        v = self.vr(obs_n)
+        if self.ret_rms is None:
+            return v
+        std, mean = self._ret_std_mean()
+        return v * std + mean
+
     @torch.no_grad()
     def act(self, obs_n: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """obs đã chuẩn hóa -> (u thô, log pi(u), V_r, V_c)."""
         d = self.actor.dist(obs_n)
         u = d.sample()
         logp = d.log_prob(u).sum(-1)
-        vr = self.vr(obs_n)
+        vr = self.vr_raw(obs_n)
         vc = self.vc(obs_n) if self.vc is not None else torch.zeros_like(vr)
         return u, logp, vr, vc
 
     @torch.no_grad()
     def values(self, obs_n: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        vr = self.vr(obs_n)
+        vr = self.vr_raw(obs_n)
         vc = self.vc(obs_n) if self.vc is not None else torch.zeros_like(vr)
         return vr, vc
 
@@ -101,6 +117,12 @@ class LagPPO:
             adv = batch["adv_r"]
         if p.get("adv_norm", True):
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        ret_r = batch["ret_r"]
+        if self.ret_rms is not None:
+            # E4: cập nhật thống kê return rồi đưa target về thang chuẩn hóa
+            self.ret_rms.update(ret_r[:, None])
+            std, mean = self._ret_std_mean()
+            ret_r = (ret_r - mean) / std
 
         stats = {"loss_pi": 0.0, "loss_v": 0.0, "loss_vc": 0.0, "entropy": 0.0,
                  "approx_kl": 0.0, "clip_frac": 0.0}
@@ -118,7 +140,7 @@ class LagPPO:
                     ratio_check = (ratio - 1.0).abs().max().item()
                 a = adv[idx]
                 l_pi = -torch.min(ratio * a, ratio.clamp(1 - clip, 1 + clip) * a).mean()   # Eq. (33)
-                l_v = ((self.vr(batch["obs"][idx]) - batch["ret_r"][idx]) ** 2).mean()
+                l_v = ((self.vr(batch["obs"][idx]) - ret_r[idx]) ** 2).mean()
                 if self.vc is not None:
                     l_vc = ((self.vc(batch["obs"][idx]) - batch["ret_c"][idx]) ** 2).mean()
                 else:
@@ -153,7 +175,8 @@ class LagPPO:
         return {"actor": self.actor.state_dict(), "vr": self.vr.state_dict(),
                 "vc": None if self.vc is None else self.vc.state_dict(),
                 "opt": self.opt.state_dict(), "lam": self.lam,
-                "obs_rms": None if self.obs_rms is None else self.obs_rms.state_dict()}
+                "obs_rms": None if self.obs_rms is None else self.obs_rms.state_dict(),
+                "ret_rms": None if self.ret_rms is None else self.ret_rms.state_dict()}
 
     def load_state_dict(self, d: dict, load_opt: bool = True) -> None:
         self.actor.load_state_dict(d["actor"])
@@ -165,3 +188,5 @@ class LagPPO:
         self.lam = float(d.get("lam", 0.0))
         if self.obs_rms is not None and d.get("obs_rms") is not None:
             self.obs_rms.load_state_dict(d["obs_rms"])
+        if self.ret_rms is not None and d.get("ret_rms") is not None:
+            self.ret_rms.load_state_dict(d["ret_rms"])

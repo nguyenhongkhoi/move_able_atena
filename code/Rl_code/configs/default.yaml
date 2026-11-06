@@ -67,6 +67,10 @@ env:
   interface: proposed            # proposed | hung | abl_no_rescale | abl_no_margin | abl_mmse | abl_full_action
   interface_overrides: {}
   obs_grad: true                 # phương án A: thêm grad_T R_hat (3N chiều) vào state (chỉ interface proposed/abl_*)
+  # v3 (tác giả duyệt E1+E2+E4, 2026-11-07). Action vị trí = grad_guided (envs/interfaces.py):
+  #   Δ_n = Δmax (β_n ĝ_n + c a_n), β_n ∈ [0,1]  -> act_dim 3N + 2 = 20 (N=6)
+  pos_residual_scale: 0.25       # c — phương án E1 [Đề xuất]
+  move_deadzone: 0.1             # phương án E2: ||Δ_n|| < 0.1 Δmax -> anten đứng yên (eta = 1) [Đề xuất]
   n_envs: 128                    # [Của tôi, Sec. 5.3]
 
 cmdp:
@@ -94,6 +98,7 @@ ppo:
   adam_eps: 1.0e-5
   adv_norm: true
   obs_norm: true
+  value_norm: true               # phương án E4 (v3): chuẩn hóa return cho V_r (v2: loss_v ~2500 nén gradient actor) [Đề xuất]
 
 network:                         # [CHƯA RÕ] toàn bộ
   actor_hidden: [256, 256]
