@@ -1,0 +1,11 @@
+# Python >= 3.10 — bản CHUNG (CPU, hoặc tự cài torch trước).
+# Máy có GPU NVIDIA: dùng requirements-gpu.txt (phiên bản ghim, torch CUDA 12.1).
+# Cài PyTorch theo đúng CUDA của máy chạy: https://pytorch.org/get-started/locally/
+torch>=2.1
+numpy>=1.24
+pyyaml>=6.0
+matplotlib>=3.7
+tqdm>=4.65
+pytest>=7.4
+# Baseline BSUM-PDA (Giai đoạn 4) giải bài toán lồi con của [Gốc-Mao, Eq. (29)]
+cvxpy>=1.4

@@ -180,8 +180,8 @@ def test_obs_and_action_dims(N, L):
         assert obs.shape == (2, env.obs_dim)
         if itf == "hung":
             assert env.obs_dim == 2 * (K + 1) * N + 2 * N + 2
-        else:
-            assert env.obs_dim == 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4
+        else:   # + 3N: gradient của rate ước lượng theo vị trí (phương án A)
+            assert env.obs_dim == 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4 + 3 * N
         pos = 0 if mode == "fpa" else 2 * N
         exp = {"proposed": pos + 2, "hung": pos + 2 * N * K, "abl_full_action": pos + 2 * N * K,
                "abl_no_margin": pos + 1}[itf]
@@ -192,7 +192,22 @@ def test_obs_and_action_dims(N, L):
 
 def test_default_dims_match_docs():
     env = make_env(B=1)
-    assert env.obs_dim == 164 and env.act_dim == 14            # 02_mdp_design.md mục 5
+    assert env.obs_dim == 182 and env.act_dim == 14            # 164 + 3N (gradient), 02_mdp_design.md mục 5
+    env = make_env(B=1, env__obs_grad=False)
+    assert env.obs_dim == 164
+
+
+def test_gradient_feature_points_uphill():
+    """Đi một bước nhỏ theo hướng gradient trong state -> rate ước lượng tăng (gần như mọi instance)."""
+    from envs.gradient import est_rate_and_grad
+    env = make_env(B=64, seed=4)
+    env.reset(p_max_dBm=30)
+    r0, g = est_rate_and_grad(env, env.T)
+    gn = g / torch.linalg.vector_norm(g, dim=(-1, -2), keepdim=True).clamp_min(1e-12)
+    r1, _ = est_rate_and_grad(env, env.T + 1e-3 * gn)
+    assert (r1 >= r0 - 1e-9).float().mean() > 0.95
+    obs = env._obs()
+    assert obs.shape[-1] == env.obs_dim and torch.isfinite(obs).all()
 
 
 # ----------------------------------------------------------------------------- vị trí

@@ -66,6 +66,7 @@ env:
   antenna_mode: ma               # ma | fpa (chạy cả hai — tác giả chốt)
   interface: proposed            # proposed | hung | abl_no_rescale | abl_no_margin | abl_mmse | abl_full_action
   interface_overrides: {}
+  obs_grad: true                 # phương án A: thêm grad_T R_hat (3N chiều) vào state (chỉ interface proposed/abl_*)
   n_envs: 128                    # [Của tôi, Sec. 5.3]
 
 cmdp:
@@ -81,7 +82,7 @@ ppo:
   gamma_disc: 0.99               # [Của tôi, Table 1]
   gae_omega: 0.95                # [Của tôi, Table 1]
   clip_eps: 0.15                 # [Của tôi, Table 1]
-  lr: 1.0e-4                     # [Của tôi, Table 1]
+  lr: 3.0e-4                     # phương án C (2026-11-07): bản thảo Table 1 ghi 1e-4 -> học quá chậm
   lr_final_frac: 0.1             # [Của tôi, Table 1]
   lr_schedule: linear            # [CHƯA RÕ]
   n_iters: 300                   # [CHƯA RÕ]
@@ -98,8 +99,9 @@ network:                         # [CHƯA RÕ] toàn bộ
   actor_hidden: [256, 256]
   critic_hidden: [256, 256]
   activation: tanh
-  log_std_init: -0.5
+  log_std_init: -1.0             # phương án C (2026-11-07): -0.5 -> -1.0, giảm nhiễu di chuyển anten
   ortho_init: true
+  margin_bias_init: -1.5         # phương án B: margin ban đầu ~0.5 dB thay vì 5 dB (null = tắt)
 
 eval:
   best_metric: R_bar

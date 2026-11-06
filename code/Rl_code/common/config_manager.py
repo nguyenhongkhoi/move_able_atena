@@ -20,7 +20,7 @@ from .paths import resolve_path
 
 def load_yaml(path: str | Path) -> dict:
     with open(resolve_path(path), "r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+        return _fix_numbers(yaml.safe_load(f) or {})
 
 
 def save_yaml(cfg: dict, path: str | Path) -> None:
@@ -41,10 +41,25 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _fix_numbers(v: Any) -> Any:
+    """PyYAML (YAML 1.1) đọc '3e-4' (không có dấu chấm) thành CHUỖI -> ép lại thành số."""
+    if isinstance(v, str):
+        try:
+            f = float(v)
+        except ValueError:
+            return v
+        return int(f) if f.is_integer() and v.strip().lstrip("+-").isdigit() else f
+    if isinstance(v, list):
+        return [_fix_numbers(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _fix_numbers(x) for k, x in v.items()}
+    return v
+
+
 def _parse_value(s: str) -> Any:
     """Chuỗi dòng lệnh -> kiểu Python (dùng parser YAML: 1e-4, true, [1,2], null...)."""
     try:
-        return yaml.safe_load(s)
+        return _fix_numbers(yaml.safe_load(s))
     except yaml.YAMLError:
         return s
 

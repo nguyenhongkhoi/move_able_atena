@@ -41,6 +41,11 @@ class LagPPO:
         self.d_c = float(c.get("d_c", 0.01))
 
     # ------------------------------------------------------------------ tiện ích
+    def set_action_bias(self, idx: int, value: float) -> None:
+        """Đặt bias đầu ra của mean actor cho chiều action `idx` (phương án B: margin ban đầu ~0 dB)."""
+        with torch.no_grad():
+            self.actor.mean[-1].bias[idx] = float(value)
+
     def norm(self, obs: torch.Tensor) -> torch.Tensor:
         obs = obs.to(self.device)
         return self.obs_rms.normalize(obs) if self.obs_rms is not None else obs.float()

@@ -30,6 +30,7 @@ from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, p
 from .channel import ChannelSampler, channels, error_covariance, field_response
 from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
                      rescale_chi, robust_leakage_amp, worst_case_dg0)
+from .gradient import grad_features
 from .interfaces import resolve_interface
 from .positions import fpa_grid, move_and_repair
 
@@ -99,6 +100,8 @@ class CovertMAEnv:
         # đo thời gian phía AP (beamforming + rescaling) khi đánh giá -> inference_time_ms
         self.timing = False
         self.last_bf_time = 0.0
+        # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
+        self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         self._dims()
 
     # ------------------------------------------------------------------ kích thước
@@ -107,6 +110,8 @@ class CovertMAEnv:
         if self.itf["obs_mode"] == "proposed":
             # 2N + 2(K+1)L (rho_hat) + 2(K+1)L (g_hat) + 2(K+1)N (h_hat) + (K+1) + K + 1 + 1 + 1
             self.obs_dim = 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 4
+            if self.obs_grad:
+                self.obs_dim += 3 * N                       # hướng (2N) + log độ lớn (N) của grad R_hat
         elif self.itf["obs_mode"] == "hung":
             # h_hat_k (k=0..K) + T + p_max + mu_a
             self.obs_dim = 2 * (K + 1) * N + 2 * N + 2
@@ -357,6 +362,8 @@ class CovertMAEnv:
                      g_n.real.reshape(B, -1), g_n.imag.reshape(B, -1),
                      h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1),
                      logb, cqi_db, age, p_n, mu_n]
+            if self.obs_grad:
+                parts.append(grad_features(self, self.T))
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
         return obs

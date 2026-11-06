@@ -71,6 +71,10 @@ def main(argv: list[str] | None = None) -> dict:
 
     env = CovertMAEnv(cfg, n_envs=int(cfg["env"]["n_envs"]), device=device, seed=seed)
     agent = LagPPO(env.obs_dim, env.act_dim, cfg, device)
+    # phương án B: a_m là chiều action CUỐI; bias -1.5 -> tanh ≈ -0.9 -> m_dB ≈ 0.5 dB lúc đầu
+    mb = cfg["network"].get("margin_bias_init")
+    if env.itf["use_margin"] and mb is not None:
+        agent.set_action_bias(env.act_dim - 1, float(mb))
     ev = cfg["eval"]
     metric, mode = ev.get("best_metric", "R_bar"), ev.get("best_mode", "max")
     best_c = BestTracker(metric, mode, "viol_rate", float(ev.get("best_requires_viol_le", 0.01)))
