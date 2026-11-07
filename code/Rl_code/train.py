@@ -130,6 +130,11 @@ def main(argv: list[str] | None = None) -> dict:
                f"act={env.act_dim} | B={B} N_s={N_s} iters={n_iters} | run={run.run_id}")
 
     timer = Timer().start()
+    if start_it == 1 and bool(ev.get("eval_at_start", True)):
+        # 2026-11-08: điểm xuất phát của đường hội tụ (policy khởi tạo, chưa update) -> eval_log iteration 0
+        em0 = evaluate_during_train(cfg, agent, device)
+        eval_log.write({"iteration": 0, "env_steps": 0, **em0, "lambda_dual": agent.lam, "elapsed_s": 0.0})
+        safe_print(f"[eval it 0] R_bar(TB)={em0['R_bar']:.3f} viol={em0['viol_rate']:.4f}")
     recent = deque(maxlen=10)
     pbar = tqdm(range(start_it, n_iters + 1), initial=start_it - 1, total=n_iters, desc=tag,
                 dynamic_ncols=True)
