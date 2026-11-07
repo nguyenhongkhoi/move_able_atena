@@ -85,6 +85,19 @@ def main(argv: list[str] | None = None) -> dict:
     if env.itf["pos_action"] == "pga_guided" and env.antenna_mode != "fpa" and pb is not None:
         for n in range(env.N):
             agent.set_action_bias(n, float(pb))
+    # BC (2026-11-07): xuất phát từ policy học bắt chước (bc_pretrain.py). Chỉ nạp actor + obs_rms;
+    # critic học lại từ đầu. log_std lấy theo config hiện tại (network.log_std_init), không theo checkpoint.
+    ic = cfg["ppo"].get("init_checkpoint")
+    if ic and not args.resume:
+        from common.paths import resolve_path
+        sd = torch.load(resolve_path(ic), map_location=device, weights_only=False)["agent"]
+        log_std = agent.actor.log_std.detach().clone()
+        agent.actor.load_state_dict(sd["actor"])
+        with torch.no_grad():
+            agent.actor.log_std.copy_(log_std)
+        if agent.obs_rms is not None and sd.get("obs_rms") is not None:
+            agent.obs_rms.load_state_dict(sd["obs_rms"])
+        safe_print(f"[init] actor + obs_rms từ {ic}")
     ev = cfg["eval"]
     metric, mode = ev.get("best_metric", "R_bar"), ev.get("best_mode", "max")
     best_c = BestTracker(metric, mode, "viol_rate", float(ev.get("best_requires_viol_le", 0.01)))

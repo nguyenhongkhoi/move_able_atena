@@ -359,6 +359,33 @@ def test_margin_head_f4():
     assert henv.obs_cond_idx is None
 
 
+def test_bc_teacher_matches_gs_full():
+    """BC: nhãn thầy trên displacement_full tái tạo đúng vị trí đích của gs_full (pga_guided, beta = 1)."""
+    import bc_pretrain
+    from common.config_manager import load_config as _lc
+    cfg_bc = apply_smoke_test(_lc(DEFAULT_CONFIG.parent / "lagppo_bc.yaml"))
+    env = CovertMAEnv(cfg_bc, n_envs=4, device=DEVICE, seed=3)
+    assert env.itf["pos_action"] == "displacement_full" and not env.obs_target
+    env.reset(seed=11, p_max_dBm=30)
+    a = bc_pretrain.teacher_action(env)
+    assert a.shape == (env.B, env.act_dim) and float(a.abs().max()) <= 1.0
+    T_bc = env.action_to_controls(a)["T_raw"]
+    from gs_full.policy import GSFullPolicy
+    cfg_gs = small_cfg()
+    env2 = CovertMAEnv(cfg_gs, n_envs=4, device=DEVICE, seed=3)
+    env2.reset(seed=11, p_max_dBm=30)
+    T_gs = env2.action_to_controls(GSFullPolicy(cfg_gs, DEVICE).act(env2, None))["T_raw"]
+    assert torch.allclose(T_bc, T_gs, atol=1e-6)
+    # một vòng gom + hồi quy chạy được, loss giảm
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg_bc, DEVICE, cond_idx=env.obs_cond_idx)
+    O, Y, _ = bc_pretrain.collect(env, ag, 1, student_drives=False, noise=0.0)
+    ag.obs_rms.update(O)
+    opt = torch.optim.Adam(ag.actor.parameters(), lr=1e-2)
+    l0 = bc_pretrain.fit(ag, O, Y, 1, 64, opt, DEVICE)
+    l1 = bc_pretrain.fit(ag, O, Y, 20, 64, opt, DEVICE)
+    assert l1 < l0
+
+
 def test_gs_full_matches_beta_one():
     """gs_full: beta = 1, margin 0 dB, mu_w = mu_ref; chạy được qua evaluate_point."""
     from gs_full.policy import GSFullPolicy

@@ -7,6 +7,7 @@ Trường:
 - pos_action   : pga_guided (v4, phương án E5: β_n · (đích PGA nhiều bước − t_n) + residual nhỏ)
                  | grad_guided (v3, phương án E1: bước β_n theo hướng grad R_hat + residual nhỏ)
                  | displacement (Δ, Eq. (29) bản thảo — v1/v2) | absolute (vị trí đích, kiểu Hung Eq. (17))
+                 | displacement_full (Δ = Δmax·a; agent học bắt chước PGA, KHÔNG chạy PGA lúc suy luận)
                  | none (FPA)
 - bf_mode      : wmmse | mmse | raw (W lấy trực tiếp từ action, kiểu Hung)
 - use_mu_action: action có a_mu (trọng số leakage, Eq. (27))

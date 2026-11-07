@@ -278,6 +278,12 @@ class CovertMAEnv:
             if pa == "displacement":
                 d = self.dmax / math.sqrt(2.0) * a_pos                         # Eq. (29)
                 out["T_raw"] = self.T + self._deadzone(d)
+            elif pa == "displacement_full":
+                # BC (2026-11-07): Δ = Δmax · a (mỗi trục ±Δmax), môi trường chiếu ||Δ_n|| <= Δmax trong
+                # move_and_repair -> nhãn của thầy a = (T_PGA - T)/Δmax nằm đúng trong [-1, 1].
+                # KHÔNG tính đích PGA lúc ra quyết định (chỉ thầy dùng khi tạo nhãn).
+                d = self.dmax * a_pos
+                out["T_raw"] = self.T + self._deadzone(d)
             elif pa == "absolute":
                 out["T_raw"] = 0.5 * (a_pos + 1.0) * self.A                     # [Gốc-Hung, Eq. (17)]
             else:

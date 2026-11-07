@@ -1,0 +1,34 @@
+# Agent "học bắt chước PGA-WMMSE rồi tinh chỉnh bằng PPO" (BC, tác giả đồng ý thử 2026-11-07).
+#
+# Ý tưởng: PGA + WMMSE (gs_full) làm "thầy" lúc train; lúc suy luận agent tự xuất dịch chuyển anten,
+# KHÔNG chạy 10 bước PGA mỗi slot (nhanh hơn). WMMSE + chi vẫn giữ cho beamformer.
+#   Bước 1: python code/Rl_code/bc_pretrain.py --config code/Rl_code/configs/lagppo_bc.yaml --seed 0
+#   Bước 2 (nếu bước 1 tốt): python code/Rl_code/train.py --config code/Rl_code/configs/lagppo_bc.yaml \
+#             --seed 0 --set ppo.init_checkpoint=results/bc_ma/<run_id>/best_model.pt
+# Kết quả bước 1: results/bc_ma/ ; bước 2: results/lagppo_bc_ma/.
+_base_: default.yaml
+
+algo: lagppo_bc                  # bc_pretrain.py tự đổi thành "bc" cho bước 1
+
+env:
+  interface_overrides:
+    pos_action: displacement_full  # Δ = Δmax·a; nhãn thầy a = (T_PGA - T)/Δmax
+  obs_grad: true                   # giữ gradient R_hat (1 lần tính / slot, rẻ hơn 10 bước PGA ~10 lần)
+  obs_target: false                # KHÔNG tính đích PGA khi ra quyết định -> obs 182 chiều
+
+bc:                                # [Của tôi] — bộ khả thi, người dùng có thể đổi
+  teacher: gs_full                 # beta = 1 (đi trọn đích PGA 10 bước), mu_w = mu_ref, margin 0 dB
+  rounds: 4                        # vòng 0: thầy lái; vòng 1..: học trò lái, thầy gán nhãn (DAgger)
+  rollouts_per_round: 4            # mỗi rollout = n_envs × N_s mẫu (128 × 150 = 19 200)
+  epochs: 30                       # số epoch hồi quy mỗi vòng, trên TOÀN bộ dữ liệu đã gom
+  batch_size: 4096
+  lr: 1.0e-3
+  student_noise: 0.0               # nhiễu Gauss thêm vào action của học trò khi lái (tăng đa dạng trạng thái)
+  eval_points_dBm: [0, 10, 20, 30] # đánh giá nhanh sau mỗi vòng (n_eval_ep_during_train episode)
+
+ppo:
+  init_checkpoint: null            # bước 2: đường dẫn best_model.pt của bước 1 (chỉ nạp actor + obs_rms)
+  lr: 1.0e-4                       # [Của tôi] nhỏ hơn E8 (1.5e-4) để không phá policy bắt chước
+
+network:
+  log_std_init: -1.5               # [Của tôi] nhiễu thăm dò nhỏ hơn (-1.0) khi xuất phát từ policy tốt
