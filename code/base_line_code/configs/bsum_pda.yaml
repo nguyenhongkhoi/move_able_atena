@@ -9,10 +9,12 @@ bsum:
   pda_penalty_init: 0.05         # varrho [Gốc-Mao, Sec. IV]
   pda_kappa: 1.1                 # kappa  [Gốc-Mao, Sec. IV]
   tol: 1.0e-3                    # [Gốc-Mao, Alg. 1–2]
-  S_max: 50                      # [CHƯA RÕ]
-  M_max: 10                      # [CHƯA RÕ] (06_baselines.md đề xuất 30; giảm để tiết kiệm thời gian)
+  S_max: 500                     # [CHƯA RÕ] trần vòng PDA; 2026-11-07: 50 -> 500 (50 vòng chưa khả thi, xem diag_bsum)
+  feas_tol: 1.0e-4               # [Đề xuất] PDA dừng khi max(||W-W1||, ||W-W2||) <= feas_tol ||W|| VÀ objective hội tụ
+  M_max: 30                      # [CHƯA RÕ] 2026-11-07: 10 -> 30 (06_baselines.md đề xuất ban đầu)
   solver: cvxpy                  # cvxpy: cận trên đúng Mao (20)–(27) + giải (29) bằng cvxpy (thay CVX) — CHẬM
                                  # dykstra: bản nhanh, cận đẳng hướng (không đúng Mao), chỉ để thử
   dykstra_iters: 50              # chỉ dùng khi solver = dykstra
-  slot_pda_iters: 10             # [Đề xuất] mỗi slot tinh chỉnh W bằng PDA (warm start) tại vị trí hiện tại
+  slot_pda_iters: 500            # [Đề xuất] mỗi slot tinh chỉnh W bằng PDA (warm start) tại vị trí hiện tại;
+                                 # 2026-11-07: 10 -> 500 (trần), dừng sớm khi khả thi + hội tụ
   motion: track                  # đi dần tới T* với Delta_max (tác giả chốt)

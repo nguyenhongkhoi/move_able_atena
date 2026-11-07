@@ -301,3 +301,20 @@ def test_gs_full_matches_beta_one():
     assert torch.allclose(ctrl["margin_db"], torch.zeros_like(ctrl["margin_db"]))
     m = evaluate_point(cfg, pol, 30.0, 0.0, 2, DEVICE)
     assert m["R_bar"] >= 0.0 and abs(m["margin_dB"]) < 1e-9
+
+
+def test_pda_output_feasible():
+    """Sửa 2026-11-07: PDA trả W thỏa (C1) công suất và (C3) leakage ước lượng <= p_th, ở mọi p_max."""
+    from bsum_pda.pda import pda_beamformer, phi_beta, zf_covert_init
+    from envs.covert import leakage_true
+    cfg = small_cfg()
+    for p in (0.0, 30.0):
+        env = CovertMAEnv(cfg, n_envs=8, device=DEVICE, seed=3)
+        env.reset(p_max_dBm=p)
+        est = env.estimates()
+        W = zf_covert_init(est["Hc"], est["h0"], env.p_max, env.p_th)
+        phi, beta = phi_beta(est["Hc"], W)
+        W2 = pda_beamformer(est["Hc"], est["h0"], W, phi, beta, env.p_max, env.p_th, S_max=20)
+        pw = (W2.abs() ** 2).sum((-1, -2))
+        assert torch.all(pw <= env.p_max * (1 + 1e-9))
+        assert torch.all(leakage_true(W2, est["h0"]) <= env.p_th * (1 + 1e-6))

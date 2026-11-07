@@ -26,10 +26,12 @@ class BSUMPDAPolicy:
         self.rho0 = float(c.get("pda_penalty_init", 0.05))
         self.kappa = float(c.get("pda_kappa", 1.1))
         self.tol = float(c.get("tol", 1e-3))
-        self.S_max = int(c.get("S_max", 50))
-        self.M_max = int(c.get("M_max", 10))
+        self.S_max = int(c.get("S_max", 500))
+        self.M_max = int(c.get("M_max", 30))
+        self.feas_tol = float(c.get("feas_tol", 1e-4))
         self.n_dyk = int(c.get("dykstra_iters", 50))
-        self.slot_iters = int(c.get("slot_pda_iters", 10))
+        # mỗi slot: PDA warm start, cũng chạy tới khi khả thi (trần slot_pda_iters vòng)
+        self.slot_iters = int(c.get("slot_pda_iters", 500))
         self.solver = str(c.get("solver", "cvxpy"))        # cvxpy (đúng Mao) | dykstra (nhanh)
         self.T_star = None
         self.W = None
@@ -50,7 +52,7 @@ class BSUMPDAPolicy:
     def _pda(self, env, Hc, h0, W_init, S_max):
         phi, beta = phi_beta(Hc, W_init)
         return pda_beamformer(Hc, h0, W_init, phi, beta, env.p_max, env.p_th, self.rho0, self.kappa,
-                              S_max, self.tol)
+                              S_max, self.tol, self.feas_tol)
 
     def solve_block(self, env) -> tuple[torch.Tensor, torch.Tensor]:
         """Algorithm 2 [Gốc-Mao]: lặp phi, beta (10)-(11), W (Alg. 1), t_n (29) tuần tự."""

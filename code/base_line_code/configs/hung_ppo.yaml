@@ -8,3 +8,4 @@ env:
   interface: hung                # action {W, x} tuyệt đối, reward = 0 khi vi phạm, không rescale
 ppo:
   lagrangian: false              # PPO thường, 1 critic [Gốc-Hung, Eq. (19)–(23)]
+  lr: 3.0e-4                     # ghim (2026-11-07): giữ bộ đã chạy run 035749; agent đổi sang 1.5e-4 (E8)

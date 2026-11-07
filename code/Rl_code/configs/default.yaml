@@ -93,7 +93,8 @@ ppo:
   gamma_disc: 0.99               # [Của tôi, Table 1]
   gae_omega: 0.95                # [Của tôi, Table 1]
   clip_eps: 0.15                 # [Của tôi, Table 1]
-  lr: 3.0e-4                     # phương án C (2026-11-07): bản thảo Table 1 ghi 1e-4 -> học quá chậm
+  lr: 1.5e-4                     # E8 (tác giả chốt 2026-11-07): v4 với 3e-4 trôi sau it 20 (clip_frac 0.43);
+                                 # 1.5e-4 -> best 7.89 @it80 (TB 0/10/20/30 dBm). Bản thảo Table 1 ghi 1e-4
   lr_final_frac: 0.1             # [Của tôi, Table 1]
   lr_schedule: linear            # [CHƯA RÕ]
   n_iters: 150                   # [CHƯA RÕ] v4: 300 -> 150 (agent xuất phát gần PGA; ascent 10 bước/slot ~2x chậm)
@@ -113,7 +114,7 @@ network:                         # [CHƯA RÕ] toàn bộ
   activation: tanh
   log_std_init: -1.0             # phương án C (2026-11-07): -0.5 -> -1.0, giảm nhiễu di chuyển anten
   ortho_init: true
-  margin_bias_init: -1.5         # phương án B: margin ban đầu ~0.5 dB thay vì 5 dB (null = tắt)
+  margin_bias_init: -2.0         # E8 (chốt 2026-11-07): margin ban đầu ~0.18 dB (B: -1.5 ~0.5 dB); null = tắt
   pos_beta_bias_init: 1.1        # phương án E6 (v4): β ban đầu ≈ 0.9 -> agent xuất phát gần PGA (null = tắt)
 
 eval:
