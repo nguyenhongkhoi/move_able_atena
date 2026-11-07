@@ -89,6 +89,12 @@ class CovertMAEnv:
         rng = ccfg.get("mu_a_train_range")
         self.mu_a_train_range = tuple(float(x) for x in rng) if rng else None
         self.mu_a_scale = float(ccfg.get("mu_a_obs_scale", 0.35))
+        # F1 (mu_robust, 2026-11-07): cost CMDP
+        #   relative : c_t = max(0, P_w - p_th)/p_th  (bản thảo; có thể tới ~200 -> Lambda nổ)
+        #   indicator: c_t = 1{P_w > p_th}  -> E[c_t] = tỉ lệ slot vi phạm, khớp trực tiếp d_c
+        self.cost_type = str(cfg.get("cmdp", {}).get("cost_type", "relative"))
+        if self.cost_type not in ("relative", "indicator"):
+            raise ValueError(f"cmdp.cost_type={self.cost_type} (relative | indicator)")
         self.warden_err_mode = self.sampler.warden_err_mode
 
         self.gen = torch.Generator(device=self.device)
@@ -364,11 +370,14 @@ class CovertMAEnv:
             reward = torch.where(c3_ok, R_sum, torch.zeros_like(R_sum))
         else:
             raise ValueError(self.itf["reward_mode"])
-        cost = torch.relu(P_true - self.p_th) / self.p_th
+        viol = P_true > self.p_th * (1 + 1e-9)
+        if self.cost_type == "indicator":
+            cost = viol.to(P_true.dtype)                                    # F1: 1{P_w > p_th}
+        else:
+            cost = torch.relu(P_true - self.p_th) / self.p_th
 
         dep = dep_min(P_true, self.tau, self.sw2)
         dep_valid = P_true <= self.lemma1_bound
-        viol = P_true > self.p_th * (1 + 1e-9)
         info = {
             # R_sum_covert: rate chỉ được tính ở slot thỏa covert thật (P_w^true <= p_th) —
             # metric chính khi so sánh (eval.rate_metric = covert), xem DEVIATIONS.

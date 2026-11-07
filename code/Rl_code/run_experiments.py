@@ -53,6 +53,9 @@ ALGOS: dict[str, dict] = {
                      modes=["ma"], learned=False, exps=EVAL_EXPS, pga_variant="hold"),
     "pga_oracle": dict(script=f"{BL}/pga_oracle/run.py", config=f"{BL}/configs/pga_oracle.yaml",
                        modes=["ma"], learned=False, exps=EVAL_EXPS),
+    # ablation không RL: vòng trong của agent (PGA + WMMSE + chi) với beta = 1, margin 0 (2026-11-07)
+    "gs_full": dict(script=f"{BL}/gs_full/run.py", config=f"{BL}/configs/gs_full.yaml",
+                    modes=["ma"], learned=False, exps=EVAL_EXPS),
     "bsum_pda": dict(script=f"{BL}/bsum_pda/run.py", config=f"{BL}/configs/bsum_pda.yaml",
                      modes=["ma", "fpa"], learned=False, exps=EVAL_EXPS + ["mao_repro"]),
 }

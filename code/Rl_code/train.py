@@ -119,6 +119,8 @@ def main(argv: list[str] | None = None) -> dict:
         t_ep = time.perf_counter()
         lr = agent.set_lr((it - 1) / max(1, n_iters - 1))
         obs = env.reset()
+        # F2: chỉ số khoảng mu_a của từng env (mu_a cố định trong episode)
+        bins = agent.bin_index(env.geo.mu_a) if agent.n_bins else None
         D, A = env.obs_dim, env.act_dim
         O = torch.zeros(N_s, B, D, device=device)
         Oraw = torch.zeros(N_s, B, D, device=device)
@@ -158,9 +160,15 @@ def main(argv: list[str] | None = None) -> dict:
         batch = {"obs": O.reshape(-1, D), "u": U.reshape(-1, A), "logp": LP.reshape(-1),
                  "adv_r": adv_r.reshape(-1), "adv_c": adv_c.reshape(-1),
                  "ret_r": ret_r.reshape(-1), "ret_c": ret_c.reshape(-1)}
+        if bins is not None:
+            batch["bin"] = bins.to(device).repeat(N_s)                     # khớp thứ tự [N_s, B] -> [N_s*B]
         st = agent.update(batch, check_ratio=(it == 1))
         mean_cost = C.mean().item()
-        lam = agent.dual_update(mean_cost)
+        if bins is not None:
+            lam = agent.dual_update_bins(C.mean(0), bins.to(device))
+            st.update({f"lambda_b{j}": float(v) for j, v in enumerate(agent.lam_bins.tolist())})
+        else:
+            lam = agent.dual_update(mean_cost)
         episodes += B
         ep_time = time.perf_counter() - t_ep
         elapsed = elapsed0 + timer.elapsed

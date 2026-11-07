@@ -44,6 +44,7 @@ class ScriptedGrad:
     def __init__(self, beta_move: float, hold_slots: int | None = None) -> None:
         self.b_move = 2.0 * beta_move - 1.0
         self.hold_slots = hold_slots              # None = di chuyển mọi slot
+        self.margin_db = 0.0                      # --margins: margin cố định (dB)
 
     def act(self, env, obs):
         N = env.N
@@ -57,8 +58,23 @@ class ScriptedGrad:
             a[:, i] = 0.0
             i += 1
         if env.itf["use_margin"]:
-            a[:, i] = -1.0
+            # m = 0.5 m_max (1 + a_m)  [Eq. (29)]  ->  a_m = 2 m / m_max - 1
+            a[:, i] = 2.0 * min(self.margin_db, env.margin_max) / env.margin_max - 1.0
         return a
+
+
+class WithMargin:
+    """Bọc policy trả dict điều khiển (PGA) để thêm margin cố định (dB)."""
+
+    needs_obs = False
+
+    def __init__(self, base) -> None:
+        self.base, self.margin_db = base, 0.0
+
+    def act(self, env, obs):
+        ctrl = dict(self.base.act(env, obs))
+        ctrl["margin_db"] = torch.full((env.B,), float(self.margin_db), dtype=torch.float64, device=env.device)
+        return ctrl
 
 
 def make_policy(name: str, cfg: dict, device, hold_slots: int):
@@ -78,7 +94,7 @@ def make_policy(name: str, cfg: dict, device, hold_slots: int):
         c.setdefault("pga", {}).update({"mode": "hold", "hold_move_slots_per_block": hold_slots})
         c["pga"].setdefault("iters_per_slot", 10)
         c["pga"].setdefault("step_lambda", 0.05)
-        return PGAPolicy(c, device)
+        return WithMargin(PGAPolicy(c, device))
     raise ValueError(name)
 
 
@@ -91,6 +107,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--hold_slots", type=int, default=5)
     ap.add_argument("--policies", default="stay,gs_half,gs_full,gs_hold,pga_hold")
     ap.add_argument("--p_list", default=None, help="vd 0,10,20,30 (mặc định eval_p_max_during_train_dBm)")
+    ap.add_argument("--mu_list", default=None, help="sai số virtual AoD, vd 0,0.1,0.2,0.35 (mặc định csi.mu_a)")
+    ap.add_argument("--margins", default="0", help="margin cố định (dB), vd 0,5,10,20,30; "
+                    ">10 dB tự nâng beamforming.margin_max_dB")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -102,23 +121,32 @@ def main(argv: list[str] | None = None) -> None:
     n_ep = int(args.n_ep or ev.get("n_eval_ep_during_train", 32))
     ps = ([float(x) for x in args.p_list.split(",")] if args.p_list
           else [float(x) for x in ev.get("eval_p_max_during_train_dBm", [0, 10, 20, 30])])
-    mu = float(cfg["csi"].get("mu_a", 0.0))
+    mus = ([float(x) for x in args.mu_list.split(",")] if args.mu_list
+           else [float(cfg["csi"].get("mu_a", 0.0))])
+    margins = [float(x) for x in args.margins.split(",")]
+    if max(margins) > float(cfg["beamforming"]["margin_max_dB"]):
+        cfg["beamforming"]["margin_max_dB"] = max(margins)
 
     rows = []
-    safe_print(f"== diag_scripted | device={device} | n_ep={n_ep} | p={ps} | H={args.hold_slots}")
+    safe_print(f"== diag_scripted | device={device} | n_ep={n_ep} | p={ps} | mu={mus} | margin={margins} dB"
+               f" | H={args.hold_slots}")
     for name in args.policies.split(","):
         pol = make_policy(name.strip(), cfg, device, args.hold_slots)
         t0 = time.perf_counter()
         Rs = []
-        for p in ps:
+        for mg, mu, p in [(mg, mu, p) for mg in margins for mu in mus for p in ps]:
+            pol.margin_db = mg
             m = evaluate_point(cfg, pol, p, mu, n_ep, device, timing=False)
             Rs.append(m["R_bar"])
-            rows.append({"policy": name, "p_max_dBm": p, "n_ep": n_ep, "hold_slots": args.hold_slots,
-                         **{k: m[k] for k in ("R_bar", "R_bar_std", "viol_rate", "eta_mov_mean", "rep_frac",
-                                              "chi_mean", "margin_dB", "dep_min")}})
-            safe_print(f"  {name:<9} p={p:>4g} dBm: R_bar={m['R_bar']:.3f}  eta={m['eta_mov_mean']:.3f}  "
-                       f"rep={m['rep_frac']:.3f}  viol={m['viol_rate']:.4f}")
-        safe_print(f"  {name:<9} TB {len(ps)} mức = {sum(Rs) / len(Rs):.3f}   ({time.perf_counter() - t0:.0f} s)")
+            rows.append({"policy": name, "margin_fixed_dB": mg, "p_max_dBm": p, "mu_a": mu, "n_ep": n_ep,
+                         "hold_slots": args.hold_slots,
+                         **{k: m[k] for k in ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "cost_mean",
+                                              "eta_mov_mean", "rep_frac", "chi_mean", "margin_dB", "dep_min")}})
+            # cost_mean = E[max(0, P_true - p_th)/p_th]: leakage thật vượt ngưỡng bao nhiêu lần
+            safe_print(f"  {name:<9} m={mg:>4g}dB p={p:>4g} mu={mu:<4g}: R_bar={m['R_bar']:.3f} "
+                       f"(raw {m['R_bar_raw']:.3f}) viol={m['viol_rate']:.4f} cost={m['cost_mean']:.3g} "
+                       f"eta={m['eta_mov_mean']:.3f} rep={m['rep_frac']:.3f}")
+        safe_print(f"  {name:<9} TB {len(Rs)} điểm = {sum(Rs) / len(Rs):.3f}   ({time.perf_counter() - t0:.0f} s)")
     out = results_root(cfg) / "diag" / f"scripted_{time.strftime('%Y%m%d_%H%M%S')}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     write_csv(out, rows)

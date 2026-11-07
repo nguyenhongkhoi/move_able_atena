@@ -257,3 +257,47 @@ def test_bsum_policy_ma_and_fpa():
         cfg = small_cfg(env__antenna_mode=mode, bsum__solver=solver)
         m = evaluate_point(cfg, BSUMPDAPolicy(cfg, DEVICE), 30.0, 0.0, 2, DEVICE)
         assert m["viol_rate"] == 0.0 and m["R_bar"] >= 0.0
+
+
+# ----------------------------------------------------------------------------- 2026-11-07: F1, F2, gs_full
+def test_indicator_cost_equals_violation():
+    """F1: cmdp.cost_type = indicator -> cost = 1{P_w > p_th} = info['viol']."""
+    cfg = small_cfg(cmdp__cost_type="indicator", csi__mu_a=0.35)
+    env = CovertMAEnv(cfg, n_envs=8, device=DEVICE, seed=1)
+    env.reset(p_max_dBm=30)
+    a = torch.zeros(env.B, env.act_dim, device=DEVICE)
+    a[:, -1] = -1.0                                                   # margin 0 -> dễ vi phạm khi mu_a lớn
+    _, _, c, _, info = env.step(a)
+    assert torch.equal(c.bool(), info["viol"].bool())
+    assert set(c.unique().tolist()) <= {0.0, 1.0}
+
+
+def test_lambda_bins_dual_update():
+    """F2: mỗi khoảng mu_a có Lambda riêng; khoảng không vi phạm giữ 0, khoảng vi phạm tăng."""
+    cfg = small_cfg(cmdp__lambda_bins_mu_a=[0.0, 0.05, 0.1, 0.2, 0.36], cmdp__alpha_lambda=1.0)
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE, seed=0)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    mu = torch.tensor([0.0, 0.07, 0.15, 0.35, 0.36], dtype=torch.float64)
+    bins = ag.bin_index(mu)
+    assert bins.tolist() == [0, 1, 2, 3, 3]
+    cost = torch.tensor([0.0, 0.0, 0.5, 1.0, 1.0])
+    ag.dual_update_bins(cost, bins)
+    lb = ag.lam_bins.tolist()
+    assert lb[0] == 0.0 and lb[1] == 0.0 and abs(lb[2] - 0.49) < 1e-9 and abs(lb[3] - 0.99) < 1e-9
+    sd = ag.state_dict()
+    ag2 = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    ag2.load_state_dict(sd)
+    assert ag2.lam_bins.tolist() == lb
+
+
+def test_gs_full_matches_beta_one():
+    """gs_full: beta = 1, margin 0 dB, mu_w = mu_ref; chạy được qua evaluate_point."""
+    from gs_full.policy import GSFullPolicy
+    cfg = small_cfg()
+    pol = GSFullPolicy(cfg, DEVICE)
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE, seed=0)
+    env.reset(p_max_dBm=30)
+    ctrl = env.action_to_controls(pol.act(env, None))
+    assert torch.allclose(ctrl["margin_db"], torch.zeros_like(ctrl["margin_db"]))
+    m = evaluate_point(cfg, pol, 30.0, 0.0, 2, DEVICE)
+    assert m["R_bar"] >= 0.0 and abs(m["margin_dB"]) < 1e-9

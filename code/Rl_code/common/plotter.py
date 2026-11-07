@@ -50,6 +50,7 @@ STYLE = {
     "pga":        {"color": "#17becf", "marker": "P", "label": "PGA"},
     "pga_hold":   {"color": "#17becf", "marker": "X", "label": "PGA-hold"},
     "pga_oracle": {"color": "#555555", "marker": "*", "label": "PGA-oracle"},
+    "gs_full":    {"color": "#bcbd22", "marker": "h", "label": "PGA-WMMSE (w/o RL)"},
     "abl_no_rescale":  {"color": "#9467bd", "marker": "1", "label": "w/o rescaling"},
     "abl_no_margin":   {"color": "#8c564b", "marker": "2", "label": "w/o margin"},
     "abl_mmse":        {"color": "#e377c2", "marker": "3", "label": "MMSE precoder"},

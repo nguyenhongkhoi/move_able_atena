@@ -1,0 +1,13 @@
+# B7 — gs_full [Của tôi, Sec. 6.2 ablation "không RL", 2026-11-07]: vòng trong của agent v4 với luật cố định
+# beta = 1 (đi trọn tới đích PGA mỗi slot), residual 0, mu_w = mu_ref, margin 0 dB; WMMSE + chi robust.
+# Không học, tất định -> seed 0. Agent − gs_full = phần đóng góp của RL.
+_base_: ../../Rl_code/configs/default.yaml
+algo: gs_full
+trainer: none
+env:
+  antenna_mode: ma
+  interface: proposed            # pos_action pga_guided, bf WMMSE, rescale chi (như agent)
+gs_full:
+  beta: 1.0                      # [Đề xuất] = nước đi PGA trọn vẹn
+  margin_dB: 0.0                 # như mọi baseline: không có cơ chế margin (tác giả chốt 2026-11-07)
+  hold_slots: null               # null = đi mọi slot (diag: gs_full 7.69 > gs_hold 7.60)

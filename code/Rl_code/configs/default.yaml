@@ -82,6 +82,9 @@ cmdp:
   alpha_lambda: 1.0              # [Của tôi, Table 1]
   lambda_init: 0.0
   Jc_estimator: mean_step_cost   # [CHƯA RÕ]
+  cost_type: relative            # F1: relative = max(0,P_w-p_th)/p_th (bản thảo) | indicator = 1{P_w>p_th}
+  lambda_bins_mu_a: null         # F2: vd [0,0.05,0.1,0.2,0.36] -> Lambda riêng mỗi khoảng mu_a (null = 1 Lambda)
+                                 # kịch bản mu_robust tự bật F1+F2 (common/experiments.py)
 
 ppo:
   lagrangian: true               # false -> PPO thường (Hung-PPO, [Gốc-Hung, Eq. (19)–(23)])

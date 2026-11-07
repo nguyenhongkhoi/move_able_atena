@@ -5,6 +5,9 @@
 - A = (A^r - Lambda A^c) / (1 + Lambda), chuẩn hóa theo batch                  [Sec. 5.3]
 - L^CLIP với clip eps_p                                                         [Eq. (33)]
 - Dual: Lambda <- [Lambda + alpha (J_c_hat - d_c)]_+                            [Eq. (31)]
+- F2 (mu_robust, 2026-11-07): cmdp.lambda_bins_mu_a = [e_0, ..., e_J] -> J nhân tử Lambda_j, mỗi
+  khoảng sai số góc mu_a ∈ [e_j, e_{j+1}) một nhân tử (cập nhật (31) trên các episode của khoảng đó).
+  Một Lambda chung bị kéo lên bởi episode mu_a lớn và ép cả episode mu_a = 0 dùng margin lớn.
 Hung-PPO: ppo.lagrangian = false -> chỉ 1 critic (V_r), Lambda ≡ 0.
 """
 from __future__ import annotations
@@ -43,6 +46,28 @@ class LagPPO:
         self.lam = float(c.get("lambda_init", 0.0)) if self.lagrangian else 0.0
         self.alpha_lam = float(c.get("alpha_lambda", 1.0))
         self.d_c = float(c.get("d_c", 0.01))
+        # F2: Lambda theo khoảng mu_a (None = một Lambda chung như bản thảo)
+        edges = c.get("lambda_bins_mu_a") if self.lagrangian else None
+        if edges:
+            self.bin_edges = torch.tensor([float(e) for e in edges], dtype=torch.float64, device=device)
+            self.lam_bins = torch.full((len(edges) - 1,), self.lam, dtype=torch.float64, device=device)
+        else:
+            self.bin_edges, self.lam_bins = None, None
+
+    # ------------------------------------------------------------------ F2: Lambda theo mu_a
+    @property
+    def n_bins(self) -> int:
+        return 0 if self.lam_bins is None else int(self.lam_bins.numel())
+
+    def bin_index(self, mu_a: torch.Tensor) -> torch.Tensor:
+        """mu_a [B] -> chỉ số khoảng [B] (long), kẹp vào [0, J-1]."""
+        inner = self.bin_edges[1:-1].to(mu_a.device, torch.float64)
+        idx = torch.bucketize(mu_a.to(torch.float64), inner, right=True)
+        return idx.clamp(0, self.n_bins - 1)
+
+    def lambda_of(self, bins: torch.Tensor) -> torch.Tensor:
+        """Lambda cho từng mẫu theo chỉ số khoảng."""
+        return self.lam_bins.to(bins.device)[bins].float()
 
     # ------------------------------------------------------------------ tiện ích
     def set_action_bias(self, idx: int, value: float) -> None:
@@ -111,7 +136,10 @@ class LagPPO:
         n_mb = int(p.get("n_minibatches", 8))
         mb = max(1, M // n_mb)
 
-        if self.lagrangian:
+        if self.lagrangian and self.lam_bins is not None and "bin" in batch:
+            lam_s = self.lambda_of(batch["bin"])                             # F2: Lambda của từng mẫu
+            adv = (batch["adv_r"] - lam_s * batch["adv_c"]) / (1.0 + lam_s)
+        elif self.lagrangian:
             adv = (batch["adv_r"] - self.lam * batch["adv_c"]) / (1.0 + self.lam)
         else:
             adv = batch["adv_r"]
@@ -170,11 +198,27 @@ class LagPPO:
             self.lam = max(0.0, self.lam + self.alpha_lam * (mean_cost - self.d_c))
         return self.lam
 
+    def dual_update_bins(self, cost_per_env: torch.Tensor, bins: torch.Tensor) -> float:
+        """F2: Lambda_j <- [Lambda_j + alpha (J_c,j - d_c)]_+ với J_c,j = cost TB của các env thuộc khoảng j.
+
+        cost_per_env [B] = cost trung bình theo slot của từng env; khoảng không có env nào: giữ nguyên.
+        Trả về Lambda trung bình (để log cột lambda_dual).
+        """
+        c = cost_per_env.to(torch.float64)
+        for j in range(self.n_bins):
+            m = bins == j
+            if bool(m.any()):
+                jc = c[m].mean()
+                self.lam_bins[j] = torch.clamp(self.lam_bins[j] + self.alpha_lam * (jc - self.d_c), min=0.0)
+        self.lam = float(self.lam_bins.mean())
+        return self.lam
+
     # ------------------------------------------------------------------ lưu / nạp
     def state_dict(self) -> dict:
         return {"actor": self.actor.state_dict(), "vr": self.vr.state_dict(),
                 "vc": None if self.vc is None else self.vc.state_dict(),
                 "opt": self.opt.state_dict(), "lam": self.lam,
+                "lam_bins": None if self.lam_bins is None else self.lam_bins.cpu().tolist(),
                 "obs_rms": None if self.obs_rms is None else self.obs_rms.state_dict(),
                 "ret_rms": None if self.ret_rms is None else self.ret_rms.state_dict()}
 
@@ -186,6 +230,8 @@ class LagPPO:
         if load_opt and d.get("opt") is not None:
             self.opt.load_state_dict(d["opt"])
         self.lam = float(d.get("lam", 0.0))
+        if self.lam_bins is not None and d.get("lam_bins") is not None:
+            self.lam_bins = torch.tensor(d["lam_bins"], dtype=torch.float64, device=self.device)
         if self.obs_rms is not None and d.get("obs_rms") is not None:
             self.obs_rms.load_state_dict(d["obs_rms"])
         if self.ret_rms is not None and d.get("ret_rms") is not None:

@@ -16,7 +16,16 @@ EXPERIMENTS: dict[str, dict] = {
     **{f"L{L}": {"overrides": {"system.L_users": L, "system.L_warden": L}, "final_sweeps": ["L"]}
        for L in L_VALUES},
     # Agent robust cho sweep sai số virtual AoD (Mao Fig. 2c): mu_a ~ U[0, 0.35] khi train
-    "mu_robust": {"overrides": {"csi.mu_a_train_range": [0.0, 0.35]}, "final_sweeps": ["mu_a"]},
+    # F1+F2 (2026-11-07, sau run 035413 quá bảo thủ: 1 Lambda chung -> 144, margin 18.7 dB cả khi mu_a = 0):
+    #   cost chỉ báo 1{P_w > p_th}, Lambda riêng cho 4 khoảng mu_a, margin tới 30 dB (diag: mu_a 0.1 cần ~20 dB),
+    #   margin ban đầu 15 dB (bias 0).
+    "mu_robust": {"overrides": {
+        "csi.mu_a_train_range": [0.0, 0.35],
+        "cmdp.cost_type": "indicator",
+        "cmdp.lambda_bins_mu_a": [0.0, 0.05, 0.10, 0.20, 0.36],
+        "beamforming.margin_max_dB": 30.0,
+        "network.margin_bias_init": 0.0},
+        "final_sweeps": ["mu_a"]},
     # Sanity check tái tạo Mao (chỉ BSUM-PDA / FPA-PDA): K=2, N=4, A=3λ, CSI hoàn hảo, không giới hạn di chuyển
     "mao_repro": {"overrides": {
         "system.K": 2, "system.N": 4, "system.region_A": 3.0, "system.delta_max": 10.0,

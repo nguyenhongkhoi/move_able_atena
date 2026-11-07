@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINES = "fpa_wmmse,pga,pga_hold,pga_oracle,bsum_pda,hung_ppo,hung_td3"
+BASELINES = "fpa_wmmse,pga,pga_hold,pga_oracle,gs_full,bsum_pda,hung_ppo,hung_td3"
 
 if __name__ == "__main__":
     argv = sys.argv[1:]

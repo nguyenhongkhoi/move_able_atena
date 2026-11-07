@@ -11,6 +11,9 @@ cùng số bước, cùng kịch bản đánh giá với model đề xuất. Chi
 | B4 | `bsum_pda/` | Không | MA + FPA (= FPA-PDA) | [Gốc-Mao, Alg. 1–2] |
 | B5 | `hung_ppo/` | PPO | MA + FPA | [Gốc-Hung, Sec. III] — train lại |
 | B6 | `hung_td3/` | TD3 | MA + FPA | [Gốc-Hung, Sec. IV] — train lại |
+| B7 | `gs_full/` | Không | MA | [Của tôi, ablation "không RL"] — vòng trong agent (PGA + WMMSE + chi), beta = 1, margin 0 |
+
+Công cụ chẩn đoán: `bsum_pda/diag_bsum.py` — kiểm tra chất lượng PDA và độ dịch SCA của BSUM-PDA (không ghi leaderboard).
 
 > ⚠️ Hung không nêu hyper-param PPO/TD3 → dùng **bộ khả thi** (`configs/hung_ppo.yaml`, `configs/hung_td3.yaml`).
 > Có thể train lại với bộ khác bằng `--set ppo.lr=...` / `--set td3.lr_actor=...`.
