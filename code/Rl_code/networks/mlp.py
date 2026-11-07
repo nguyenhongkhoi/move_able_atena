@@ -34,22 +34,55 @@ def mlp(in_dim: int, hidden: list[int], out_dim: int, act: str = "tanh",
 
 class GaussianActor(nn.Module):
     """Actor Gaussian, log-std độc lập state; action = tanh(u), log-prob tính trên u
-    (TRƯỚC tanh) [Của tôi, Sec. 5.3]."""
+    (TRƯỚC tanh) [Của tôi, Sec. 5.3].
+
+    F4 (v8, 2026-11-07): `margin_head` (dict) + `cond_idx` = (i_p, i_mu) -> chiều action CUỐI (margin a_m)
+    không lấy từ MLP chung mà từ nhánh riêng chỉ nhận (p_n, mu_n):
+        u_m = b_m + w_m · mu_n + f_m(p_n, mu_n)
+    b_m (= network.margin_bias_init), w_m (= margin_head.mu_slope_init) học được; f_m là MLP nhỏ, đầu ra khởi
+    tạo ~0 (gain 0.01). Lý do: run F3 (mạng chung 195 chiều) cho margin ~20 dB cả khi mu_a = 0 — áp lực an toàn
+    của các ô mu_a lớn kéo margin mọi mu_a lên. Margin chỉ phụ thuộc mức sai số CSI (mu_a) và công suất.
+    """
 
     def __init__(self, obs_dim: int, act_dim: int, hidden: list[int], act: str = "tanh",
-                 log_std_init: float = -0.5, ortho: bool = True) -> None:
+                 log_std_init: float = -0.5, ortho: bool = True,
+                 margin_head: dict | None = None, cond_idx: tuple[int, int] | None = None) -> None:
         super().__init__()
-        self.mean = mlp(obs_dim, hidden, act_dim, act, out_gain=0.01, ortho=ortho)
+        self.use_mhead = bool(margin_head) and cond_idx is not None
+        n_main = act_dim - 1 if self.use_mhead else act_dim
+        self.mean = mlp(obs_dim, hidden, n_main, act, out_gain=0.01, ortho=ortho)
+        if self.use_mhead:
+            self.register_buffer("cond_idx", torch.tensor(list(cond_idx), dtype=torch.long))
+            self.m_head = mlp(len(cond_idx), list(margin_head.get("hidden", [32])), 1, act,
+                              out_gain=0.01, ortho=ortho)
+            self.m_bias = nn.Parameter(torch.tensor(0.0))
+            self.m_slope = nn.Parameter(torch.tensor(float(margin_head.get("mu_slope_init", 0.0))))
         self.log_std = nn.Parameter(torch.full((act_dim,), float(log_std_init)))
 
-    def dist(self, obs: torch.Tensor) -> torch.distributions.Normal:
+    def mean_fn(self, obs: torch.Tensor) -> torch.Tensor:
         mu = self.mean(obs)
+        if not self.use_mhead:
+            return mu
+        c = obs.index_select(-1, self.cond_idx)                          # [.., 2] = (p_n, mu_n) thô
+        u_m = self.m_bias + self.m_slope * c[..., 1:2] + self.m_head(c)
+        return torch.cat([mu, u_m], dim=-1)
+
+    def set_bias(self, idx: int, value: float) -> None:
+        """Đặt bias đầu ra cho chiều action idx (chiều margin -> b_m của nhánh riêng nếu có)."""
+        with torch.no_grad():
+            if self.use_mhead and idx == self.log_std.numel() - 1:
+                self.m_bias.fill_(float(value))
+            else:
+                self.mean[-1].bias[idx] = float(value)
+
+    def dist(self, obs: torch.Tensor) -> torch.distributions.Normal:
+        mu = self.mean_fn(obs)
         std = torch.exp(self.log_std.clamp(-5.0, 2.0)).expand_as(mu)
         return torch.distributions.Normal(mu, std)
 
     @torch.no_grad()
     def deterministic(self, obs: torch.Tensor) -> torch.Tensor:
-        return torch.tanh(self.mean(obs))
+        return torch.tanh(self.mean_fn(obs))
 
 
 class ValueNet(nn.Module):

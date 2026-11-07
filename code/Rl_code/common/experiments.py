@@ -21,8 +21,7 @@ EXPERIMENTS: dict[str, dict] = {
     #   margin ban đầu 15 dB (bias 0).
     # F3 (2026-11-07, sau run 132252: margin 14 dB cả khi mu_a = 0, viol 24–64% @30 dBm, Lambda chưa hội tụ):
     #   mu_a train lấy từ LƯỚI đánh giá {0, 0.05, ..., 0.35}; Lambda riêng cho từng ô (mu_a × p_max)
-    #   = 8 × 4 = 32 nhân tử; margin ban đầu ~22.5 dB (xuất phát từ phía an toàn, agent tự hạ margin ở
-    #   ô không vi phạm vì Lambda ô đó = 0); eval lúc train ở 30 dBm với mu_a {0, .1, .2, .35}, best_model
+    #   = 8 × 4 = 32 nhân tử; (F3 dùng margin đầu ~22.5 dB, F4 thay bằng lịch theo mu_a); eval lúc train ở 30 dBm với mu_a {0, .1, .2, .35}, best_model
     #   chỉ được chọn khi viol <= 1% ở MỌI điểm.
     "mu_robust": {"overrides": {
         "csi.mu_a_train_range": [0.0, 0.35],
@@ -31,7 +30,10 @@ EXPERIMENTS: dict[str, dict] = {
         "cmdp.lambda_bins_mu_a": [0.0, 0.025, 0.075, 0.125, 0.175, 0.225, 0.275, 0.325, 0.375],
         "cmdp.lambda_bins_p_max_dBm": [-100.0, 10.0, 20.0, 25.0, 100.0],
         "beamforming.margin_max_dB": 30.0,
-        "network.margin_bias_init": 0.55,
+        # F4 (v8): bỏ margin đầu 22.5 dB của F3 (run 214939: margin ~20 dB cả khi mu_a = 0, R_bar 0.86);
+        # nay dùng nhánh margin riêng + lịch khởi tạo theo mu_a (network.margin_head, default.yaml).
+        # margin_max 30 dB -> với b_m = -2.0, w_m = 8.2: ~0.2 / 4.8 / 20 / 28.6 dB @mu_a 0 / .05 / .1 / .15
+        "network.margin_bias_init": -2.0,
         "eval.eval_p_max_during_train_dBm": [30],
         "eval.eval_mu_a_during_train": [0.0, 0.10, 0.20, 0.35],
         "eval.viol_aggregate": "max"},

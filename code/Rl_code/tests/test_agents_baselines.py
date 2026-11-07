@@ -1,7 +1,6 @@
 """Unit test agent (LagPPO, TD3) và baseline (FPA-WMMSE, PGA, PGA-oracle, BSUM-PDA)."""
 from __future__ import annotations
 
-import math
 import os
 
 import torch
@@ -329,8 +328,35 @@ def test_mu_robust_experiment_f3():
     assert cfg["cmdp"]["cost_type"] == "indicator"
     assert len(cfg["cmdp"]["lambda_bins_mu_a"]) == 9 and len(cfg["cmdp"]["lambda_bins_p_max_dBm"]) == 5
     assert cfg["eval"]["viol_aggregate"] == "max"
-    m0 = 0.5 * cfg["beamforming"]["margin_max_dB"] * (1 + math.tanh(cfg["network"]["margin_bias_init"]))
-    assert 21.0 < m0 < 24.0
+    assert cfg["network"]["margin_head"]["enabled"] and cfg["beamforming"]["margin_max_dB"] == 30.0
+
+
+def test_margin_head_f4():
+    """F4: nhánh margin theo (p_n, mu_n): lịch khởi tạo đúng, không phụ thuộc chuẩn hóa obs, lưu/nạp được."""
+    from common.config_manager import apply_experiment
+    cfg = apply_experiment(apply_smoke_test(load_config(DEFAULT_CONFIG)), "mu_robust")
+    env = CovertMAEnv(cfg, n_envs=8, device=DEVICE, seed=0)
+    assert env.obs_cond_idx is not None
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE, cond_idx=env.obs_cond_idx)
+    ag.set_action_bias(env.act_dim - 1, cfg["network"]["margin_bias_init"])
+    assert ag.actor.use_mhead and ag.actor.mean[-1].out_features == env.act_dim - 1
+    mmax = cfg["beamforming"]["margin_max_dB"]
+    margins = []
+    for mu in (0.0, 0.1, 0.35):
+        obs = env.reset(p_max_dBm=30, mu_a=mu)
+        ag.obs_rms.update(obs * 5.0 + 3.0)                         # thống kê lệch: (p, mu) vẫn phải thô
+        a = ag.policy_action(obs)
+        assert a.shape == (env.B, env.act_dim)
+        margins.append(env.action_to_controls(a)["margin_db"].mean().item())
+    assert margins[0] < 1.0 and 17.0 < margins[1] < 23.0 and margins[2] > 29.0
+    ag2 = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE, cond_idx=env.obs_cond_idx)
+    ag2.load_state_dict(ag.state_dict())
+    obs = env.reset(p_max_dBm=30, mu_a=0.1)
+    assert torch.allclose(ag.policy_action(obs), ag2.policy_action(obs))
+    # Hung (obs hung, không margin) -> không có nhánh riêng
+    hcfg = small_cfg(env__interface="hung")
+    henv = CovertMAEnv(hcfg, n_envs=2, device=DEVICE, seed=0)
+    assert henv.obs_cond_idx is None
 
 
 def test_gs_full_matches_beta_one():

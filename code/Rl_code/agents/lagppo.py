@@ -23,13 +23,20 @@ from .normalizer import RunningMeanStd
 
 
 class LagPPO:
-    def __init__(self, obs_dim: int, act_dim: int, cfg: dict, device: torch.device) -> None:
+    def __init__(self, obs_dim: int, act_dim: int, cfg: dict, device: torch.device,
+                 cond_idx: tuple[int, int] | None = None) -> None:
         p, n, c = cfg["ppo"], cfg["network"], cfg.get("cmdp", {})
         self.device = device
         self.cfg = cfg
         self.lagrangian = bool(p.get("lagrangian", True))
+        # F4 (v8): nhánh margin riêng theo (p_n, mu_n). cond_idx = env.obs_cond_idx (None -> tắt).
+        # Config cũ không có khóa margin_head -> tắt, nên run v4–v7 vẫn nạp được checkpoint.
+        mh = n.get("margin_head") or {}
+        mh = mh if mh.get("enabled", False) and cond_idx is not None else None
+        self.raw_idx = list(cond_idx) if mh else None
         self.actor = GaussianActor(obs_dim, act_dim, n["actor_hidden"], n["activation"],
-                                   n["log_std_init"], n.get("ortho_init", True)).to(device)
+                                   n["log_std_init"], n.get("ortho_init", True),
+                                   margin_head=mh, cond_idx=cond_idx if mh else None).to(device)
         self.vr = ValueNet(obs_dim, n["critic_hidden"], n["activation"], n.get("ortho_init", True)).to(device)
         params = list(self.actor.parameters()) + list(self.vr.parameters())
         if self.lagrangian:
@@ -89,12 +96,17 @@ class LagPPO:
     # ------------------------------------------------------------------ tiện ích
     def set_action_bias(self, idx: int, value: float) -> None:
         """Đặt bias đầu ra của mean actor cho chiều action `idx` (phương án B: margin ban đầu ~0 dB)."""
-        with torch.no_grad():
-            self.actor.mean[-1].bias[idx] = float(value)
+        self.actor.set_bias(idx, value)
 
     def norm(self, obs: torch.Tensor) -> torch.Tensor:
         obs = obs.to(self.device)
-        return self.obs_rms.normalize(obs) if self.obs_rms is not None else obs.float()
+        out = self.obs_rms.normalize(obs) if self.obs_rms is not None else obs.float()
+        if self.raw_idx is not None and self.obs_rms is not None:
+            # F4: (p_n, mu_n) giữ giá trị THÔ (đã ở thang ~[-1,1] / [0,1]) để lịch margin khởi tạo
+            # u_m = b_m + w_m·mu_n không bị lệch khi thống kê chuẩn hóa thay đổi trong lúc train
+            out = out.clone()
+            out[..., self.raw_idx] = obs[..., self.raw_idx].float()
+        return out
 
     def _ret_std_mean(self) -> tuple[torch.Tensor, torch.Tensor]:
         std = torch.sqrt(self.ret_rms.var + self.ret_rms.eps).float()
@@ -207,6 +219,9 @@ class LagPPO:
         stats = {k: v / max(1, n_upd) for k, v in stats.items()}
         stats["ratio_check"] = ratio_check
         stats["log_std_mean"] = self.actor.log_std.mean().item()
+        if self.actor.use_mhead:                                             # F4: theo dõi lịch margin
+            stats["m_bias"] = self.actor.m_bias.item()
+            stats["m_slope"] = self.actor.m_slope.item()
         return stats
 
     def dual_update(self, mean_cost: float) -> float:

@@ -155,6 +155,13 @@ class CovertMAEnv:
         if self.itf["use_margin"]:
             a += 1
         self.act_dim = a
+        # F4 (v8): vị trí (p_n, mu_n) trong state cho nhánh margin riêng của actor.
+        # Chỉ có khi obs proposed + có action margin (agent đề xuất, kể cả bản FPA); Hung -> None.
+        if self.itf["obs_mode"] == "proposed" and self.itf["use_margin"]:
+            i_p = 2 * N + 4 * (K + 1) * L + 2 * (K + 1) * N + 2 * K + 2
+            self.obs_cond_idx = (i_p, i_p + 1)
+        else:
+            self.obs_cond_idx = None
 
     # ------------------------------------------------------------------ reset
     def reset(self, seed: int | None = None, p_max_dBm: float | None = None,
@@ -435,6 +442,8 @@ class CovertMAEnv:
                      g_n.real.reshape(B, -1), g_n.imag.reshape(B, -1),
                      h_n.real.reshape(B, -1), h_n.imag.reshape(B, -1),
                      logb, cqi_db, age, p_n, mu_n]
+            if self.obs_cond_idx is not None:                # F4: kiểm vị trí (p_n, mu_n) khớp _dims()
+                assert sum(x.shape[-1] for x in parts[:-2]) == self.obs_cond_idx[0]
         # gradient / đích PGA tính MỘT lần/slot, dùng chung cho state (A, E7) và action vị trí (E1, E5)
         ma = self.antenna_mode != "fpa" and not self.skip_obs_features
         need_dir = self.itf["pos_action"] == "grad_guided" and ma

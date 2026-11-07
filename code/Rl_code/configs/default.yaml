@@ -118,6 +118,11 @@ network:                         # [CHƯA RÕ] toàn bộ
   ortho_init: true
   margin_bias_init: -2.0         # E8 (chốt 2026-11-07): margin ban đầu ~0.18 dB (B: -1.5 ~0.5 dB); null = tắt
   pos_beta_bias_init: 1.1        # phương án E6 (v4): β ban đầu ≈ 0.9 -> agent xuất phát gần PGA (null = tắt)
+  margin_head:                   # F4 (v8, tác giả chốt 2026-11-07): margin từ nhánh riêng theo (p_max, mu_a)
+    enabled: true                #   u_m = b_m + w_m·mu_n + f_m(p_n, mu_n); b_m = margin_bias_init; áp cho MỌI kịch bản
+    hidden: [32]                 #   f_m: MLP nhỏ, đầu ra khởi tạo ~0
+    mu_slope_init: 8.2           #   w_m: margin đầu ~0.2 dB @mu_a=0, ~4.8 @0.05, ~20 @0.1, ~28.6 @0.15 (margin_max 30)
+                                 #   lấy từ diag margin cố định (mu_a 0.1 cần ~20 dB); RL tinh chỉnh từ đó [Của tôi]
 
 eval:
   best_metric: R_bar

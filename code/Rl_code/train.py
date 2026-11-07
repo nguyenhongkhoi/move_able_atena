@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> dict:
     tag = algo_tag(cfg)
 
     env = CovertMAEnv(cfg, n_envs=int(cfg["env"]["n_envs"]), device=device, seed=seed)
-    agent = LagPPO(env.obs_dim, env.act_dim, cfg, device)
+    agent = LagPPO(env.obs_dim, env.act_dim, cfg, device, cond_idx=env.obs_cond_idx)   # F4
     # phương án B: a_m là chiều action CUỐI; bias -1.5 -> tanh ≈ -0.9 -> m_dB ≈ 0.5 dB lúc đầu
     mb = cfg["network"].get("margin_bias_init")
     if env.itf["use_margin"] and mb is not None:
