@@ -37,6 +37,7 @@ csi:
   angle_err_model: virtual_aod   # [Gốc-Mao, Sec. IV] (tác giả chốt)
   mu_a: 0.0                      # agent mặc định
   mu_a_train_range: null         # agent robust: [0.0, 0.35]
+  mu_a_train_values: null        # F3: lưới rời rạc khi train (ưu tiên hơn range), vd [0, 0.05, ..., 0.35]
   mu_a_obs_scale: 0.35
   angle_err_users: true
   angle_err_warden: true
@@ -84,6 +85,7 @@ cmdp:
   Jc_estimator: mean_step_cost   # [CHƯA RÕ]
   cost_type: relative            # F1: relative = max(0,P_w-p_th)/p_th (bản thảo) | indicator = 1{P_w>p_th}
   lambda_bins_mu_a: null         # F2: vd [0,0.05,0.1,0.2,0.36] -> Lambda riêng mỗi khoảng mu_a (null = 1 Lambda)
+  lambda_bins_p_max_dBm: null    # F3: biên khoảng p_max (dBm) -> lưới Lambda (mu_a × p_max); null = không chia p
                                  # kịch bản mu_robust tự bật F1+F2 (common/experiments.py)
 
 ppo:
@@ -124,6 +126,8 @@ eval:
   eval_every_iters: 10
   n_eval_ep_during_train: 32
   eval_p_max_during_train_dBm: [0, 10, 20, 30]
+  eval_mu_a_during_train: null   # F3: lưới mu_a khi eval lúc train (null = [lo, giữa, hi] của mu_a_train_range)
+  viol_aggregate: mean           # F3: mean | max — viol dùng cho best_requires_viol_le (max = mọi điểm đều thỏa)
   n_eval_ep_final: 200           # [CHƯA RÕ]
   eval_seed_base: 100000
   eval_batch: 50                 # số instance song song khi đánh giá (CỐ ĐỊNH cho mọi thuật toán)

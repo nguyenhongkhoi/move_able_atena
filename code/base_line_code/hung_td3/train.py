@@ -36,9 +36,13 @@ def eval_train(cfg, agent, device) -> dict:
     ps = [float(p) for p in cfg["eval"].get("eval_p_max_during_train_dBm", [0, 10, 20, 30])]
     rng = cfg["csi"].get("mu_a_train_range")
     mus = [float(cfg["csi"].get("mu_a", 0.0))] if not rng else [float(rng[0]), 0.5 * (rng[0] + rng[1]), float(rng[1])]
+    if cfg["eval"].get("eval_mu_a_during_train"):                      # F3: cùng điểm eval với agent đề xuất
+        mus = [float(m) for m in cfg["eval"]["eval_mu_a_during_train"]]
     ms = [evaluate_point(cfg, pol, p, m, n, device, timing=False) for p in ps for m in mus]
     out = {k: sum(x[k] for x in ms) / len(ms) for k in ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "chi_mean")}
     out["dep_min"] = min(x["dep_min"] for x in ms)
+    if str(cfg["eval"].get("viol_aggregate", "mean")) == "max":       # F3
+        out["viol_rate"] = max(x["viol_rate"] for x in ms)
     return out
 
 

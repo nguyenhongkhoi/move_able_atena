@@ -1,7 +1,12 @@
 """Tạo thư mục run, lưu config.yaml + meta.json — CLAUDE.md mục 5.1.
 
-    run_id = <YYYYmmdd_HHMMSS>_<algo>_seed<k>
+    run_id = <YYYYmmdd_HHMMSS>_<algo>_seed<k>                (kịch bản default)
+    run_id = <YYYYmmdd_HHMMSS>_<algo>_<experiment>_seed<k>   (kịch bản khác, sửa 2026-11-07)
     results/<algo>/<run_id>/{config.yaml, meta.json, train_log.csv, ...}
+
+Sửa 2026-11-07 (v7): code_v6 chạy `run_experiments --parallel 2` khởi động lagppo N4 và N8 trong CÙNG
+một giây -> trùng run_id -> hai run ghi chung một thư mục (best_model.pt của N8 bị N4 nạp -> lỗi size
+mismatch). Nay run_id có tên kịch bản, và thư mục được tạo ĐỘC QUYỀN (đã tồn tại -> thêm hậu tố _1, _2, ...).
 """
 from __future__ import annotations
 
@@ -31,7 +36,22 @@ def algo_tag(cfg: dict) -> str:
 
 def make_run_id(cfg: dict, now: datetime | None = None) -> str:
     now = now or datetime.now()
-    return f"{now:%Y%m%d_%H%M%S}_{algo_tag(cfg)}_seed{int(cfg.get('seed', 0))}"
+    exp = str(cfg.get("experiment") or "default")
+    mid = "" if exp == "default" else f"_{exp}"
+    return f"{now:%Y%m%d_%H%M%S}_{algo_tag(cfg)}{mid}_seed{int(cfg.get('seed', 0))}"
+
+
+def _make_unique_dir(parent: Path, run_id: str) -> Path:
+    """Tạo thư mục run độc quyền: nếu đã có (job song song cùng giây) -> thêm hậu tố _1, _2, ..."""
+    parent.mkdir(parents=True, exist_ok=True)
+    for k in range(1000):
+        path = parent / (run_id if k == 0 else f"{run_id}_{k}")
+        try:
+            path.mkdir(exist_ok=False)
+            return path
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"Không tạo được thư mục run duy nhất cho {run_id}")
 
 
 def _git_commit() -> str | None:
@@ -77,9 +97,8 @@ class RunDir:
                 if (self.path / "meta.json").exists() else collect_meta(cfg, device)
             self.meta["resumed_at"] = datetime.now().isoformat(timespec="seconds")
         else:
-            self.run_id = make_run_id(cfg)
-            self.path = results_root(cfg) / algo_tag(cfg) / self.run_id
-            self.path.mkdir(parents=True, exist_ok=True)
+            self.path = _make_unique_dir(results_root(cfg) / algo_tag(cfg), make_run_id(cfg))
+            self.run_id = self.path.name
             self.meta = collect_meta(cfg, device)
         self.cfg = cfg
         save_yaml(cfg, self.path / "config.yaml")

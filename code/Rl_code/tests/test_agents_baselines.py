@@ -1,6 +1,7 @@
 """Unit test agent (LagPPO, TD3) và baseline (FPA-WMMSE, PGA, PGA-oracle, BSUM-PDA)."""
 from __future__ import annotations
 
+import math
 import os
 
 import torch
@@ -288,6 +289,48 @@ def test_lambda_bins_dual_update():
     ag2 = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
     ag2.load_state_dict(sd)
     assert ag2.lam_bins.tolist() == lb
+
+
+def test_lambda_grid_mu_p_f3():
+    """F3: lưới Lambda (mu_a × p_max): chỉ số ô = i_mu * J_p + i_p; ô không vi phạm giữ 0."""
+    mu_e = [0.0, 0.025, 0.075, 0.125, 0.175, 0.225, 0.275, 0.325, 0.375]
+    p_e = [-100.0, 10.0, 20.0, 25.0, 100.0]
+    cfg = small_cfg(cmdp__lambda_bins_mu_a=mu_e, cmdp__lambda_bins_p_max_dBm=p_e, cmdp__alpha_lambda=1.0)
+    env = CovertMAEnv(cfg, n_envs=4, device=DEVICE, seed=0)
+    ag = LagPPO(env.obs_dim, env.act_dim, cfg, DEVICE)
+    assert ag.n_bins == 32
+    mu = torch.tensor([0.0, 0.0, 0.05, 0.35, 0.35], dtype=torch.float64)
+    pm = torch.tensor([30.0, 0.0, 15.0, 30.0, 24.9], dtype=torch.float64)
+    bins = ag.bin_index(mu, pm)
+    assert bins.tolist() == [3, 0, 5, 31, 30]
+    ag.dual_update_bins(torch.tensor([0.0, 0.0, 0.0, 1.0, 0.0]), bins)
+    lb = ag.lam_bins.tolist()
+    assert lb[3] == 0.0 and lb[0] == 0.0 and abs(lb[31] - 0.99) < 1e-9 and lb[30] == 0.0
+
+
+def test_mu_a_train_values_f3():
+    """F3: mu_a lúc train chỉ nhận giá trị trong lưới; ưu tiên hơn mu_a_train_range."""
+    grid = [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35]
+    cfg = small_cfg(csi__mu_a_train_range=[0.0, 0.35], csi__mu_a_train_values=grid)
+    env = CovertMAEnv(cfg, n_envs=64, device=DEVICE, seed=0)
+    env.reset()
+    m = env.geo.mu_a.cpu().to(torch.float64)
+    g = torch.tensor(grid, dtype=torch.float64)
+    assert torch.all((m[:, None] - g[None, :]).abs().min(1).values < 1e-12)
+    assert (m == 0.0).any() and (m > 0.3).any()
+    env.reset(mu_a=0.2)                                               # đánh giá: mu_a cố định vẫn dùng được
+    assert torch.all(env.geo.mu_a == 0.2)
+
+
+def test_mu_robust_experiment_f3():
+    """Kịch bản mu_robust bật đủ F1 + F3 và margin ban đầu ~22.5 dB."""
+    from common.config_manager import apply_experiment
+    cfg = apply_experiment(load_config(DEFAULT_CONFIG), "mu_robust")
+    assert cfg["cmdp"]["cost_type"] == "indicator"
+    assert len(cfg["cmdp"]["lambda_bins_mu_a"]) == 9 and len(cfg["cmdp"]["lambda_bins_p_max_dBm"]) == 5
+    assert cfg["eval"]["viol_aggregate"] == "max"
+    m0 = 0.5 * cfg["beamforming"]["margin_max_dB"] * (1 + math.tanh(cfg["network"]["margin_bias_init"]))
+    assert 21.0 < m0 < 24.0
 
 
 def test_gs_full_matches_beta_one():

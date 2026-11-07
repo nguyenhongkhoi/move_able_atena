@@ -19,12 +19,22 @@ EXPERIMENTS: dict[str, dict] = {
     # F1+F2 (2026-11-07, sau run 035413 quá bảo thủ: 1 Lambda chung -> 144, margin 18.7 dB cả khi mu_a = 0):
     #   cost chỉ báo 1{P_w > p_th}, Lambda riêng cho 4 khoảng mu_a, margin tới 30 dB (diag: mu_a 0.1 cần ~20 dB),
     #   margin ban đầu 15 dB (bias 0).
+    # F3 (2026-11-07, sau run 132252: margin 14 dB cả khi mu_a = 0, viol 24–64% @30 dBm, Lambda chưa hội tụ):
+    #   mu_a train lấy từ LƯỚI đánh giá {0, 0.05, ..., 0.35}; Lambda riêng cho từng ô (mu_a × p_max)
+    #   = 8 × 4 = 32 nhân tử; margin ban đầu ~22.5 dB (xuất phát từ phía an toàn, agent tự hạ margin ở
+    #   ô không vi phạm vì Lambda ô đó = 0); eval lúc train ở 30 dBm với mu_a {0, .1, .2, .35}, best_model
+    #   chỉ được chọn khi viol <= 1% ở MỌI điểm.
     "mu_robust": {"overrides": {
         "csi.mu_a_train_range": [0.0, 0.35],
+        "csi.mu_a_train_values": [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35],
         "cmdp.cost_type": "indicator",
-        "cmdp.lambda_bins_mu_a": [0.0, 0.05, 0.10, 0.20, 0.36],
+        "cmdp.lambda_bins_mu_a": [0.0, 0.025, 0.075, 0.125, 0.175, 0.225, 0.275, 0.325, 0.375],
+        "cmdp.lambda_bins_p_max_dBm": [-100.0, 10.0, 20.0, 25.0, 100.0],
         "beamforming.margin_max_dB": 30.0,
-        "network.margin_bias_init": 0.0},
+        "network.margin_bias_init": 0.55,
+        "eval.eval_p_max_during_train_dBm": [30],
+        "eval.eval_mu_a_during_train": [0.0, 0.10, 0.20, 0.35],
+        "eval.viol_aggregate": "max"},
         "final_sweeps": ["mu_a"]},
     # Sanity check tái tạo Mao (chỉ BSUM-PDA / FPA-PDA): K=2, N=4, A=3λ, CSI hoàn hảo, không giới hạn di chuyển
     "mao_repro": {"overrides": {

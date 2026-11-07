@@ -8,6 +8,8 @@
 - F2 (mu_robust, 2026-11-07): cmdp.lambda_bins_mu_a = [e_0, ..., e_J] -> J nhân tử Lambda_j, mỗi
   khoảng sai số góc mu_a ∈ [e_j, e_{j+1}) một nhân tử (cập nhật (31) trên các episode của khoảng đó).
   Một Lambda chung bị kéo lên bởi episode mu_a lớn và ép cả episode mu_a = 0 dùng margin lớn.
+- F3 (mu_robust, 2026-11-07): thêm cmdp.lambda_bins_p_max_dBm -> lưới Lambda (mu_a × p_max), chỉ số
+  ô = i_mu * J_p + i_p. Mỗi ô thỏa d_c riêng, nên vi phạm ở 30 dBm không bị slot công suất thấp che đi.
 Hung-PPO: ppo.lagrangian = false -> chỉ 1 critic (V_r), Lambda ≡ 0.
 """
 from __future__ import annotations
@@ -48,22 +50,37 @@ class LagPPO:
         self.d_c = float(c.get("d_c", 0.01))
         # F2: Lambda theo khoảng mu_a (None = một Lambda chung như bản thảo)
         edges = c.get("lambda_bins_mu_a") if self.lagrangian else None
+        # F3: thêm chiều p_max -> lưới Lambda (mu_a × p_max). Ràng buộc (31) lấy TB theo cả p_max ~ U[-5,30]
+        # dBm: slot công suất thấp gần như không vi phạm nên "pha loãng" J_c, cho phép vi phạm nhiều ở 30 dBm.
+        pedges = c.get("lambda_bins_p_max_dBm") if self.lagrangian else None
         if edges:
             self.bin_edges = torch.tensor([float(e) for e in edges], dtype=torch.float64, device=device)
-            self.lam_bins = torch.full((len(edges) - 1,), self.lam, dtype=torch.float64, device=device)
+            self.p_edges = (torch.tensor([float(e) for e in pedges], dtype=torch.float64, device=device)
+                            if pedges else None)
+            self.n_p_bins = (len(pedges) - 1) if pedges else 1
+            self.lam_bins = torch.full(((len(edges) - 1) * self.n_p_bins,), self.lam,
+                                       dtype=torch.float64, device=device)
         else:
-            self.bin_edges, self.lam_bins = None, None
+            self.bin_edges, self.p_edges, self.n_p_bins, self.lam_bins = None, None, 1, None
 
     # ------------------------------------------------------------------ F2: Lambda theo mu_a
     @property
     def n_bins(self) -> int:
         return 0 if self.lam_bins is None else int(self.lam_bins.numel())
 
-    def bin_index(self, mu_a: torch.Tensor) -> torch.Tensor:
-        """mu_a [B] -> chỉ số khoảng [B] (long), kẹp vào [0, J-1]."""
-        inner = self.bin_edges[1:-1].to(mu_a.device, torch.float64)
-        idx = torch.bucketize(mu_a.to(torch.float64), inner, right=True)
-        return idx.clamp(0, self.n_bins - 1)
+    @staticmethod
+    def _bucket(x: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
+        inner = edges[1:-1].to(x.device, torch.float64)
+        return torch.bucketize(x.to(torch.float64), inner, right=True).clamp(0, edges.numel() - 2)
+
+    def bin_index(self, mu_a: torch.Tensor, p_max_dBm: torch.Tensor | None = None) -> torch.Tensor:
+        """mu_a [B] (+ p_max_dBm [B] nếu có lưới p, F3) -> chỉ số ô [B] (long) = i_mu * J_p + i_p."""
+        i_mu = self._bucket(mu_a, self.bin_edges)
+        if self.p_edges is None:
+            return i_mu
+        if p_max_dBm is None:
+            raise ValueError("cmdp.lambda_bins_p_max_dBm đã đặt -> bin_index cần p_max_dBm")
+        return i_mu * self.n_p_bins + self._bucket(p_max_dBm, self.p_edges)
 
     def lambda_of(self, bins: torch.Tensor) -> torch.Tensor:
         """Lambda cho từng mẫu theo chỉ số khoảng."""

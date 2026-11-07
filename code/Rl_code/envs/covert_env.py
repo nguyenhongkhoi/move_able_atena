@@ -88,6 +88,12 @@ class CovertMAEnv:
         self.mu_a_default = float(ccfg.get("mu_a", 0.0))
         rng = ccfg.get("mu_a_train_range")
         self.mu_a_train_range = tuple(float(x) for x in rng) if rng else None
+        # F3 (mu_robust, 2026-11-07): rút mu_a từ LƯỚI RỜI RẠC (= lưới đánh giá) thay vì U[range].
+        # Ưu tiên hơn mu_a_train_range. Lý do: run 132252 rút U[0,0.35] nên mu_a = 0 gần như không bao giờ
+        # xuất hiện đúng, và khoảng Lambda [0,0.05) gộp mu_a≈0 (không cần margin) với mu_a≈0.04 (cần >15 dB).
+        vals = ccfg.get("mu_a_train_values")
+        self.mu_a_train_values = (torch.tensor([float(x) for x in vals], dtype=torch.float64, device=self.device)
+                                  if vals else None)
         self.mu_a_scale = float(ccfg.get("mu_a_obs_scale", 0.35))
         # F1 (mu_robust, 2026-11-07): cost CMDP
         #   relative : c_t = max(0, P_w - p_th)/p_th  (bản thảo; có thể tới ~200 -> Lambda nổ)
@@ -169,7 +175,11 @@ class CovertMAEnv:
             p_dbm = lo + (hi - lo) * torch.rand(B, generator=self.gen, device=dev, dtype=torch.float64)
         else:
             p_dbm = torch.full((B,), float(p_max_dBm), dtype=torch.float64, device=dev)
-        if mu_a is None and self.mu_a_train_range is not None:
+        if mu_a is None and self.mu_a_train_values is not None:
+            # F3: mỗi instance một giá trị mu_a lấy đều từ lưới
+            idx = torch.randint(0, int(self.mu_a_train_values.numel()), (B,), generator=self.gen, device=dev)
+            mu = self.mu_a_train_values[idx]
+        elif mu_a is None and self.mu_a_train_range is not None:
             lo, hi = self.mu_a_train_range
             mu = lo + (hi - lo) * torch.rand(B, generator=self.gen, device=dev, dtype=torch.float64)
         else:

@@ -38,6 +38,8 @@ def train_eval_points(cfg: dict) -> list[tuple[float, float]]:
     ps = [float(p) for p in cfg["eval"].get("eval_p_max_during_train_dBm", [0, 10, 20, 30])]
     rng = cfg["csi"].get("mu_a_train_range")
     mus = [float(cfg["csi"].get("mu_a", 0.0))] if not rng else [float(rng[0]), 0.5 * (rng[0] + rng[1]), float(rng[1])]
+    if cfg["eval"].get("eval_mu_a_during_train"):                      # F3: lưới mu_a riêng khi train
+        mus = [float(m) for m in cfg["eval"]["eval_mu_a_during_train"]]
     return [(p, m) for p in ps for m in mus]
 
 
@@ -48,6 +50,9 @@ def evaluate_during_train(cfg, agent, device) -> dict:
     keys = ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "dep_min", "chi_mean", "margin_dB")
     out = {k: sum(m[k] for m in ms) / len(ms) for k in keys}
     out["dep_min"] = min(m["dep_min"] for m in ms)
+    # F3: viol_aggregate = max -> chọn best_model chỉ khi MỌI điểm (p_max, mu_a) có viol <= ngưỡng
+    if str(cfg["eval"].get("viol_aggregate", "mean")) == "max":
+        out["viol_rate"] = max(m["viol_rate"] for m in ms)
     return out
 
 
@@ -120,7 +125,7 @@ def main(argv: list[str] | None = None) -> dict:
         lr = agent.set_lr((it - 1) / max(1, n_iters - 1))
         obs = env.reset()
         # F2: chỉ số khoảng mu_a của từng env (mu_a cố định trong episode)
-        bins = agent.bin_index(env.geo.mu_a) if agent.n_bins else None
+        bins = agent.bin_index(env.geo.mu_a, env.p_max_dBm) if agent.n_bins else None   # F3: + p_max
         D, A = env.obs_dim, env.act_dim
         O = torch.zeros(N_s, B, D, device=device)
         Oraw = torch.zeros(N_s, B, D, device=device)
