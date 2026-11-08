@@ -66,13 +66,18 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         policy.begin_point(env, point)
     covert_metric = ev.get("rate_metric", "covert") == "covert"
 
-    t_start = time.perf_counter()
-    pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
-    ep_R, ep_Rraw = [], []
-    sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
-            ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n")}
-    dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
-    for j in range(n_seq):
+    # eval.timing_warmup_ep (mặc định 0): số lượt batch chạy TRƯỚC (seed seed_base-1, -2, ...) rồi bỏ toàn bộ
+    # số đo -> loại thời gian khởi động CUDA/cvxpy khỏi inference_time_ms. Chỉ dùng cho lần đo thời gian
+    # (measure_inference.py); rate của lần đo đó không dùng cho bảng.
+    n_warm = int(ev.get("timing_warmup_ep", 0)) if timing else 0
+    for j in range(-n_warm, n_seq):
+        if j == -n_warm or j == 0:                               # (khởi tạo lại) mọi bộ cộng dồn
+            t_start = time.perf_counter()
+            pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
+            ep_R, ep_Rraw = [], []
+            sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
+                    ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n")}
+            dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
         obs = env.reset(seed=seed_base + j, p_max_dBm=p_max_dBm, mu_a=mu_a)
         if hasattr(policy, "reset_episode"):
             policy.reset_episode(env)

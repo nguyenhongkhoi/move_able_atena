@@ -137,6 +137,7 @@ eval:
   n_eval_ep_final: 200           # [CHƯA RÕ]
   eval_seed_base: 100000
   eval_batch: 50                 # số instance song song khi đánh giá (CỐ ĐỊNH cho mọi thuật toán)
+  timing_warmup_ep: 0            # v11: lượt batch khởi động bỏ khỏi số đo thời gian (measure_inference.py dùng 1)
   final_sweeps: [p_max, N, L]    # ghi đè bởi --experiment (common/experiments.py)
   rate_metric: covert            # covert: slot vi phạm P_w^true > p_th tính rate = 0 | raw
   n_tune_ep: 50                  # FPA-WMMSE: số episode validation để chọn a_mu
