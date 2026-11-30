@@ -1,9 +1,74 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-11-08, phiên làm code_v11)
+# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-11-30 23:11, phiên MONET; mục 1–9 = bài hội nghị cũ)
 
-> Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `GHI_CHU_KET_QUA.txt` (nhật ký số liệu chi tiết, đọc
-> các mục từ "ĐỌC results_v5_final_lite.zip" trở xuống) → `idea_structure_RL_model/DEVIATIONS.md` (P1–P18).
-> `GHI_CHU_Y_TUONG_RL_PGA.txt` chỉ cần khi viết Sec. 5. Mục "KẾ HOẠCH THỨ TỰ" trong `GHI_CHU_KET_QUA.txt` đã
-> **cũ**: dùng mục 7 của file này.
+> **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
+> Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
+> P1–P18 bài hội nghị) → `GHI_CHU_KET_QUA.txt` (số liệu bài hội nghị).
+
+---
+
+## 0. BÀI MONET (từ 2026-11-30) — Quantum AI-enabled 6G Networks, hạn nộp 28/12/2026
+
+### 0.1 Bối cảnh
+- Kế hoạch đầy đủ do người dùng dán vào chat 2026-11-30 ("Kế hoạch chi tiết: MA Covert + AoD + Active Warden +
+  Full-Quantum PPO (MONET)"). **Không có file trong repo** → nếu cần, xin người dùng dán lại. Tóm tắt: 4 đóng góp
+  (mô hình active warden; Prop. 2 cận robust gain + AoD; Prop. 3 null bậc 1, N ≥ K + 3L0, Γ0 hạng thấp; PPO lượng tử
+  hoàn toàn: actor + critic VQC 8 qubit × 4 lớp). Không claim quantum advantage. Mốc G1 (cuối tuần 1), G2 (cuối tuần 2).
+- Lý thuyết: `D:\data_system\Download\sec_model_covertness_preview.pdf` (máy code; bản .tex KHÔNG có trên máy này).
+  Prototype `ma_qubo.py` của người dùng **chưa có trên máy này** (đã xin, chưa nhận).
+- Repo public https://github.com/nguyenhongkhoi/move_able_atena — **branch `quantum-ppo`** (main = code_v11 bài hội nghị,
+  tag `code_v1..v11`, nhánh `results` = kết quả bài hội nghị). Người dùng chọn public.
+
+### 0.2 Code đã viết (branch quantum-ppo, commit mới nhất 39a19a2)
+- `networks/vqc.py`: mô phỏng statevector batch bằng PyTorch (không PennyLane), khớp ma trận đầy đủ (test_vqc).
+  `networks/factory.py`: `network.type` = mlp | vqc | hybrid | mlp_matched. Config: `qppo.yaml`, `qppo_hybrid.yaml`,
+  `ppo_mlp_matched.yaml`. Số tham số (obs 195, act 20): VQC actor 12 948 / critic 12 610; MLP 121 128 / 116 225;
+  mlp_matched rộng 49. train.py in + ghi `meta.json` (net_type, actor_params, critic_params).
+- Môi trường MONET (`--experiment monet | monet_pmax | monet_conf`, khối `monet:` trong default.yaml,
+  `envs/robust_aod.py`, `CovertMAEnv._monet_init/_monet_episode/est_model/chi_rescale/robust_amp/mu_mmse/mu_rel`):
+  N=6, K=3, L0=1, L_k=4, ε_a=0.02, v_w=1 m/s, μ_mult=100, action 3N+1 (bỏ margin), state +4. Chi tiết: DEVIATIONS Q2.
+  gradient.py và PGA dùng chung est_model/chi_rescale. Sweep mới trong evaluation: `eps_a`, `P_J`, `v_w`.
+  BSUM-PDA **chưa hỗ trợ** MONET (raise NotImplementedError).
+- Test: `tests/test_vqc.py` (7), `tests/test_monet.py` (7) → pytest 66 passed trên 3060.
+  `tests/gpu_check_monet.py` = kiểm GPU nhanh (không train).
+- **Lỗi đã sửa:** SVD batch số phức trên CUDA (`matrix_norm(ord=2)`) báo illegal memory access với F̂0W hạng thấp →
+  `robust_aod.spec_norm` (eigvalsh Gram), `covert.spectral_norm` cũng dùng hàm này.
+- **Lệch so với .tex:** Eq. (9) code dùng ε_ρ = L_ρ(ε_a + ω_w τ) (nhân L_ρ cả phần trôi) — .tex thiếu, cần sửa bài.
+
+### 0.3 Giá trị tự đặt, CHƯA được người dùng chốt (đổi thì phải chạy lại)
+T_s = 10 ms; c_a = 0.02; c_g = 0.1; ξ_g = 0; heading_std 0.3; mặc định KHÔNG jam (P_J = null, jam chỉ có trong
+sweep H5 P_J ∈ {−10..30} dBm); Lagrangian (2 critic) vẫn bật.
+
+### 0.4 Kiểm nhanh GPU (gpu_check_monet, 50 ep @30 dBm, β=1, KHÔNG phải số cuối) [LOG 3060]
+Thiết kế mới 17.40 (viol 0, χ 0.98) | thiết kế hội nghị 12.17 (viol 36% slot) | chỉ null F̂0 10.76 (χ 0.51) |
+FPA 11.74 → đúng hướng H1/H2.
+
+### 0.5 Run đang chạy (khởi chạy 2026-11-30 ~23:05, tất cả seed 0, `--experiment monet`)
+| Máy | Thư mục | Run | Log |
+|---|---|---|---|
+| 4060 Ti (eeg-research) | `D:\workspaceq\move_able_atena` | qppo, qppo_hybrid (song song, affinity 0xFFFF) | `logs\monet_<cfg>_s0.{out,err}`; `D:\workspaceq\logs\agents_monet_t4060.log` (launcher PID 34880) |
+| 3060 (hust) | `D:\workspaceq\move_able_atena` | ppo_mlp_matched, default (= lagppo MLP 256) | `D:\workspaceq\logs\agents_monet_t3060.log` (launcher PID 24100) |
+| 3060 | `D:\workspaceq\move_able_atena_monet` | baseline luồng A: gs_full → gs_full_confdesign → gs_full_passive (monet_pmax, v_w=0) | `D:\workspaceq\logs\monet_bl_A.log` (PID 32020), `logs\full_<tên>.log` |
+| 3060 | như trên | luồng B: fpa_wmmse → pga_oracle → gs_full_nullF0 | `monet_bl_B.log` (PID 21076) |
+Kết quả: `results\<algo>_ma\<run_id>\` (hoặc `_fpa`) trong thư mục tương ứng. Script launcher ở `D:\workspaceq\_setup\`
+(`agents_monet.ps1 -Jobs cfg:seed,... -Tag x -Affinity mask`, `monet_bl.ps1 -Stream A|B`); bản gốc trong scratchpad
+phiên (có thể đã mất) — viết lại theo mẫu nếu cần. Dừng run: chỉ theo cây PID của launcher (kiểm command line).
+**Đã dừng/bỏ:** 3 run G1 trên môi trường hội nghị (qppo/hybrid/mlp_matched, experiment default) — người dùng bảo
+bỏ, chỉ chạy MONET. Các thư mục run dở trong `results\` (không có summary.csv) bỏ qua.
+
+### 0.6 Chưa làm (theo thứ tự)
+1. Khi 4 agent s0 xong: so đường học (eval_log) → quyết định G1 (VQC đủ / lùi về hybrid). Kéo về scratchpad, đọc, xóa.
+2. Seed 1, 2 cho 4 biến thể (8 run) khi có máy: 5060 Ti đang chạy run fashion của người dùng (repo full_quantum,
+   không đụng); 4090 không SSH được (23:00 ngày 30/11) → báo người dùng kiểm Radmin/máy.
+3. Hung-PPO / Hung-TD3 trên MONET (`code/base_line_code/hung_ppo/run.py`, `hung_td3/train.py` + `--experiment monet`).
+4. Ablation qubit {4,6,8}, lớp {2,4,6}, re-uploading (`--set network.vqc.n_qubits=...`) cho bảng B2.
+5. Đo thời gian suy luận khi máy rảnh (measure_inference.py) cho B2.
+6. Kết quả cần lưu → nhánh `results` (thư mục con monet/), file lớn để lại máy chạy.
+7. Viết Sec. 4–5 (bài toán, MDP, agent lượng tử) nếu người dùng yêu cầu.
+
+### 0.7 Lưu ý máy chạy (phiên này)
+- Venv chung `D:\workspaceq\venv` trên 3060 và 4060 Ti trước đó THIẾU pyyaml/tqdm/cvxpy/pytest → đã cài vào venv đó
+  (pip trên 4060 Ti có cảnh báo DNS pypi.ngc.nvidia.com, vẫn cài được).
+- Tốc độ (môi trường hội nghị, trước khi dừng): qppo 3060 ~60 s/it; hybrid / mlp_matched 4060 Ti (2 song song) ~45–47 s/it.
 
 ---
 
