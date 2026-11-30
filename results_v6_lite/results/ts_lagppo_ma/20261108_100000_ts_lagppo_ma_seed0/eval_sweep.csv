@@ -1,0 +1,2 @@
+run_id,algo,algo_tag,antenna_mode,experiment,seed,N,K,L,mu_a,mu_a_train_range,interface,is_smoke_test,sweep,x,p_max_dBm,mu_a_eval,R_bar,R_bar_std,R_bar_raw,R_end_block,viol_rate,cost_mean,dep_mean,dep_min,chi_mean,margin_dB,eta_mov_mean,rep_frac,mu_w_log10_rel,inference_time_ms,eval_time_s,n_episodes
+20261108_100000_ts_lagppo_ma_seed0,ts_lagppo,ts_lagppo_ma,ma,N4,0,4,4,4,0.0,,proposed,False,N,4.0,30.0,0.0,7.721450,0.842110,7.721450,7.890120,0.0,0.0,0.988512,0.959120,0.784200,0.185000,0.968400,0.041200,0.192000,4.120500,824.150000,200

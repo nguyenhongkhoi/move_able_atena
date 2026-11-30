@@ -1,0 +1,16 @@
+{
+  "seed": 0,
+  "algo": "bsum_pda",
+  "algo_tag": "bsum_pda_fpa",
+  "start_time": "2026-11-07T19:40:46",
+  "end_time": "2026-11-07T19:51:17",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.7.1+cu128",
+  "numpy": "1.26.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 5060 Ti",
+  "git_commit": null,
+  "smoke_test": false,
+  "total_time_s": 630.9085285000037
+}

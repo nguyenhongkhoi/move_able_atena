@@ -1,0 +1,18 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/bsum_pda/run.py --config code/base_line_code/configs/bsum_pda.yaml --seed 0 --experiment N8 --antenna_mode ma --set runtime.results_root=results
+
+D:\moveable_atena\venv\Lib\site-packages\cvxpy\problems\problem.py:1407: UserWarning: Solution may be inaccurate. Try another solver, adjusting the solver settings, or solve with verbose=True for more information.
+  warnings.warn(
+D:\moveable_atena\venv\Lib\site-packages\cvxpy\reductions\solvers\solving_chain.py:356: FutureWarning: 
+    You specified your problem should be solved by ECOS. Starting in
+    CXVPY 1.6.0, ECOS will no longer be installed by default with CVXPY.
+    Please either add ECOS as an explicit install dependency to your project
+    or switch to our new default solver, Clarabel, by either not specifying a
+    solver argument or specifying ``solver=cp.CLARABEL``. To suppress this
+    warning while continuing to use ECOS, you can filter this warning using
+    Python's ``warnings`` module until you are using 1.6.0.
+    
+  warnings.warn(ECOS_DEP_DEPRECATION_MSG, FutureWarning)
+== bsum_pda_ma | experiment=N8 | device=cuda | run=20261107_192753_bsum_pda_ma_seed0
+  [eval 1/1] p_max=30 dBm, mu=0: R_bar=6.9034 (raw 6.9034) viol=0.0000 chi=0.2032 t=25.418 ms/slot
+★ BEST CONFIG [bsum_pda_ma|N8]: 20261107_192753_bsum_pda_ma_seed0 | R_bar = 6.9034
+Tổng thời gian: 00:12:51  ->  D:\moveable_atena\code_v6\results\bsum_pda_ma\20261107_192753_bsum_pda_ma_seed0

@@ -1,0 +1,17 @@
+{
+  "seed": 0,
+  "algo": "hung_ppo",
+  "algo_tag": "hung_ppo_ma",
+  "start_time": "2026-11-07T20:51:22",
+  "end_time": "2026-11-07T21:02:09",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.7.1+cu128",
+  "numpy": "1.26.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 5060 Ti",
+  "git_commit": null,
+  "smoke_test": false,
+  "train_time_s": 634.8967865000013,
+  "model_used": "best_model_unconstrained.pt"
+}

@@ -1,0 +1,24 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/bsum_pda/run.py --config code/base_line_code/configs/bsum_pda.yaml --seed 0 --experiment default --antenna_mode ma --set runtime.results_root=results
+
+D:\moveable_atena\venv\Lib\site-packages\cvxpy\problems\problem.py:1407: UserWarning: Solution may be inaccurate. Try another solver, adjusting the solver settings, or solve with verbose=True for more information.
+  warnings.warn(
+D:\moveable_atena\venv\Lib\site-packages\cvxpy\reductions\solvers\solving_chain.py:356: FutureWarning: 
+    You specified your problem should be solved by ECOS. Starting in
+    CXVPY 1.6.0, ECOS will no longer be installed by default with CVXPY.
+    Please either add ECOS as an explicit install dependency to your project
+    or switch to our new default solver, Clarabel, by either not specifying a
+    solver argument or specifying ``solver=cp.CLARABEL``. To suppress this
+    warning while continuing to use ECOS, you can filter this warning using
+    Python's ``warnings`` module until you are using 1.6.0.
+    
+  warnings.warn(ECOS_DEP_DEPRECATION_MSG, FutureWarning)
+== bsum_pda_ma | experiment=default | device=cuda | run=20261107_142450_bsum_pda_ma_seed0
+  [eval 1/7] p_max=0 dBm, mu=0: R_bar=0.9035 (raw 0.9035) viol=0.0000 chi=0.9397 t=49.969 ms/slot
+  [eval 2/7] p_max=5 dBm, mu=0: R_bar=1.5889 (raw 1.5889) viol=0.0000 chi=0.8290 t=42.842 ms/slot
+  [eval 3/7] p_max=10 dBm, mu=0: R_bar=2.4919 (raw 2.4919) viol=0.0000 chi=0.7096 t=41.123 ms/slot
+  [eval 4/7] p_max=15 dBm, mu=0: R_bar=3.5825 (raw 3.5825) viol=0.0000 chi=0.5819 t=37.255 ms/slot
+  [eval 5/7] p_max=20 dBm, mu=0: R_bar=4.5340 (raw 4.5340) viol=0.0000 chi=0.4451 t=36.479 ms/slot
+  [eval 6/7] p_max=25 dBm, mu=0: R_bar=5.0593 (raw 5.0593) viol=0.0000 chi=0.3144 t=37.192 ms/slot
+  [eval 7/7] p_max=30 dBm, mu=0: R_bar=5.1218 (raw 5.1218) viol=0.0000 chi=0.2044 t=35.682 ms/slot
+★ BEST CONFIG [bsum_pda_ma|default]: 20261107_142450_bsum_pda_ma_seed0 | R_bar = 5.1218
+Tổng thời gian: 02:21:21  ->  D:\moveable_atena\code_v6\results\bsum_pda_ma\20261107_142450_bsum_pda_ma_seed0

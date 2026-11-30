@@ -1,0 +1,6 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/bsum_pda/run.py --config code/base_line_code/configs/bsum_pda.yaml --seed 0 --experiment N8 --antenna_mode fpa --set runtime.results_root=results
+
+== bsum_pda_fpa | experiment=N8 | device=cuda | run=20261107_194046_bsum_pda_fpa_seed0
+  [eval 1/1] p_max=30 dBm, mu=0: R_bar=6.7958 (raw 6.7958) viol=0.0000 chi=0.2030 t=20.783 ms/slot
+★ BEST CONFIG [bsum_pda_fpa|N8]: 20261107_194046_bsum_pda_fpa_seed0 | R_bar = 6.7958
+Tổng thời gian: 00:10:31  ->  D:\moveable_atena\code_v6\results\bsum_pda_fpa\20261107_194046_bsum_pda_fpa_seed0

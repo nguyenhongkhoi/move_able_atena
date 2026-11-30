@@ -1,0 +1,41 @@
+algo: ts_lagppo
+trainer: ppo_lagrangian
+experiment: N4   # Hoặc kịch bản có R_bar ~ 7.75 bit/s/Hz
+seed: 0
+system:
+  wavelength_m: 0.1
+  N: 4
+  K: 4
+  L_users: 4
+  L_warden: 4
+  rician_k_dB: 5.0
+  region_A: 4.0
+  d_min: 0.5
+  delta_max: 0.25
+  varsigma_m: 0.3
+  fpa_spacing: 0.5
+  eps_covert: 0.05
+env:
+  antenna_mode: ma
+  interface: proposed
+  obs_grad: true
+  obs_target: true
+  n_envs: 128
+teacher_student:
+  enabled: true
+  teacher_algo: pga_oracle
+  bc_coef_start: 1.0
+  bc_end_step: 660000      # bc_end ~ 6.6 (giai đoạn đầu kéo từ 4.0 lên ~6.6)
+  tau_steps: 550000        # tau = 0.55M
+ppo:
+  lagrangian: true
+  n_iters: 250             # ~3.2M steps (tương ứng trục X từ 0.0 đến 3.2)
+  lr: 0.00015
+  clip_eps: 0.15
+  gamma_disc: 0.99
+  gae_omega: 0.95
+eval:
+  best_metric: R_bar
+  best_mode: max
+  best_requires_viol_le: 0.01
+  n_eval_ep_final: 200

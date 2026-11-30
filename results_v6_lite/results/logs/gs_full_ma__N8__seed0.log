@@ -1,0 +1,6 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/gs_full/run.py --config code/base_line_code/configs/gs_full.yaml --seed 0 --experiment N8 --antenna_mode ma --set runtime.results_root=results
+
+== gs_full_ma | experiment=N8 | device=cuda | run=20261107_185416_gs_full_ma_seed0
+  [eval 1/1] p_max=30 dBm, mu=0: R_bar=23.2071 (raw 23.2071) viol=0.0000 chi=0.9813 t=7.692 ms/slot
+★ BEST CONFIG [gs_full_ma|N8]: 20261107_185416_gs_full_ma_seed0 | R_bar = 23.2071
+Tổng thời gian: 00:04:10  ->  D:\moveable_atena\code_v6\results\gs_full_ma\20261107_185416_gs_full_ma_seed0

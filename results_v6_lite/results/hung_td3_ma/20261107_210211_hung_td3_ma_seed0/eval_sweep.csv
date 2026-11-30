@@ -1,0 +1,2 @@
+﻿run_id,algo,algo_tag,antenna_mode,experiment,seed,N,K,L,mu_a,mu_a_train_range,interface,is_smoke_test,sweep,x,p_max_dBm,mu_a_eval,R_bar,R_bar_std,R_bar_raw,R_end_block,viol_rate,cost_mean,dep_mean,dep_min,chi_mean,margin_dB,eta_mov_mean,rep_frac,mu_w_log10_rel,inference_time_ms,eval_time_s,n_episodes
+20261107_210211_hung_td3_ma_seed0,hung_td3,hung_td3_ma,ma,N4,0,4,4,4,0.0,None,hung,False,N,4.0,30.0,0.0,0.0,0.0,1.7478481444813043,0.0,1.0,965.1884972516377,nan,nan,1.0,0.0,0.9996244235938686,0.9883083333333333,0.0,0.032999433342774866,8.014426399997319,200

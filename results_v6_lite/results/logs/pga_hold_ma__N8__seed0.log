@@ -1,0 +1,6 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/pga/run.py --config code/base_line_code/configs/pga_hold.yaml --seed 0 --experiment N8 --antenna_mode ma --set runtime.results_root=results
+
+== pga_hold_ma | experiment=N8 | device=cuda | run=20261107_184722_pga_hold_ma_seed0
+  [eval 1/1] p_max=30 dBm, mu=0: R_bar=22.8280 (raw 22.8280) viol=0.0000 chi=0.9065 t=0.882 ms/slot
+★ BEST CONFIG [pga_hold_ma|N8]: 20261107_184722_pga_hold_ma_seed0 | R_bar = 22.8280
+Tổng thời gian: 00:00:38  ->  D:\moveable_atena\code_v6\results\pga_hold_ma\20261107_184722_pga_hold_ma_seed0

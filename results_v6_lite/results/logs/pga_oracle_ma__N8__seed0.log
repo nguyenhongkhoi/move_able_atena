@@ -1,0 +1,6 @@
+D:\moveable_atena\venv\Scripts\python.exe code/base_line_code/pga_oracle/run.py --config code/base_line_code/configs/pga_oracle.yaml --seed 0 --experiment N8 --antenna_mode ma --set pga.mode=hold --set runtime.results_root=results
+
+== pga_oracle_ma | experiment=N8 | device=cuda | run=20261107_184843_pga_oracle_ma_seed0
+  [eval 1/1] p_max=30 dBm, mu=0: R_bar=27.1621 (raw 27.1621) viol=0.0000 chi=1.0000 t=0.974 ms/slot
+★ BEST CONFIG [pga_oracle_ma|N8]: 20261107_184843_pga_oracle_ma_seed0 | R_bar = 27.1621
+Tổng thời gian: 00:00:39  ->  D:\moveable_atena\code_v6\results\pga_oracle_ma\20261107_184843_pga_oracle_ma_seed0
