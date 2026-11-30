@@ -49,6 +49,7 @@ FPA 11.74 → đúng hướng H1/H2.
 | 3060 (hust) | `D:\workspaceq\move_able_atena` | ppo_mlp_matched, default (= lagppo MLP 256) | `D:\workspaceq\logs\agents_monet_t3060.log` (launcher PID 24100) |
 | 3060 | `D:\workspaceq\move_able_atena_monet` | baseline luồng A: gs_full → gs_full_confdesign → gs_full_passive (monet_pmax, v_w=0) | `D:\workspaceq\logs\monet_bl_A.log` (PID 32020), `logs\full_<tên>.log` |
 | 3060 | như trên | luồng B: fpa_wmmse → pga_oracle → gs_full_nullF0 | `monet_bl_B.log` (PID 21076) |
+| 5060 Ti | `D:\workspaceq\move_able_atena` | hung_ppo, hung_td3 s0 (`--set env.interface_overrides.rescale=true`), chạy chung GPU với run fashion của người dùng | `D:\workspaceq\logs\hung_monet_s0.log` (launcher PID 10096; python 3608 / 21436) |
 Kết quả: `results\<algo>_ma\<run_id>\` (hoặc `_fpa`) trong thư mục tương ứng. Script launcher ở `D:\workspaceq\_setup\`
 (`agents_monet.ps1 -Jobs cfg:seed,... -Tag x -Affinity mask`, `monet_bl.ps1 -Stream A|B`); bản gốc trong scratchpad
 phiên (có thể đã mất) — viết lại theo mẫu nếu cần. Dừng run: chỉ theo cây PID của launcher (kiểm command line).
