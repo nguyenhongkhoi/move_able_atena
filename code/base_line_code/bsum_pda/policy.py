@@ -22,6 +22,10 @@ class BSUMPDAPolicy:
     needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
 
     def __init__(self, cfg: dict, device) -> None:
+        if (cfg.get("monet") or {}).get("enabled", False):
+            # BSUM tự dựng kênh từ rho_hat/g_hat theo episode (không có AoD warden theo slot, gốc ở tâm,
+            # cận Prop. 2.2) -> chưa chuyển sang MONET; theo kế hoạch đây là baseline cắt đầu tiên khi trễ lịch
+            raise NotImplementedError("BSUM-PDA chưa hỗ trợ monet.enabled=true")
         c = cfg.get("bsum", {})
         self.rho0 = float(c.get("pda_penalty_init", 0.05))
         self.kappa = float(c.get("pda_kappa", 1.1))

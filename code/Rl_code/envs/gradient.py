@@ -10,26 +10,19 @@ from __future__ import annotations
 
 import torch
 
-from .beamforming import gamma0, mmse_precoder, mu_reference, sinr
-from .channel import channels, error_covariance, field_response
-from .covert import rescale_chi
+from .beamforming import mmse_precoder, sinr
 
 
 def est_rate_and_grad(env, T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """(R_hat [B], dR_hat/dT [B,N,2]) tại vị trí T với kênh ước lượng của block hiện tại."""
-    b = env.block_idx
     with torch.enable_grad():
         Tv = T.detach().clone().requires_grad_(True)
-        F = field_response(Tv, env.geo.rho_hat, env.geo.path_mask)
-        h = channels(F, env.blocks.g_hat[:, b])
-        Hc = h[:, 1:]
-        H = Hc.transpose(1, 2)
-        Sig = error_covariance(F[:, 1:], env.geo.omega[:, 1:], env.sampler.nu).sum(1)
-        eps = env.blocks.eps_g[:, b]
-        G0 = gamma0(h[:, 0], F[:, 0], eps)
-        W0 = mmse_precoder(H, Sig, G0, mu_reference(H, G0), env.p_max)
-        W, _ = rescale_chi(W0, h[:, 0], F[:, 0], eps, torch.full_like(env.p_max, env.p_th))
-        rate = torch.log2(1.0 + sinr(Hc, W)).sum(-1)
+        # MONET (2026-11-30): dùng mô hình của env (gốc tọa độ, Gamma0, chi theo Prop. 2.2 khi bật monet)
+        est = env.est_model(Tv)
+        a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
+        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
+        W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))
+        rate = torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
         (g,) = torch.autograd.grad(rate.sum(), Tv)
     return rate.detach(), torch.nan_to_num(g.detach(), nan=0.0, posinf=0.0, neginf=0.0)
 

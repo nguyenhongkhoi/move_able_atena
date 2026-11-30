@@ -46,5 +46,23 @@ EXPERIMENTS: dict[str, dict] = {
         "final_sweeps": ["p_max"]},
 }
 
+# MONET (2026-11-30, kế hoạch mục 5): active warden + sai số AoD; N = 6, K = 3, L0 = 1 (N >= K + 3 L0),
+# L_k = 4, eps_a = 0.02 rad, v_w = 1 m/s, nu0^2 = 0.01, delta0 = 0.1, mu_mult = 100. Action 3N + 1 (bỏ margin:
+# chi theo Prop. 2.2 bảo đảm covert theo cấu trúc). Sweep: H4 p_max, H1/H2 eps_a, H5 P_J, H6 v_w.
+MONET_OVERRIDES = {
+    "monet.enabled": True,
+    "system.K": 3, "system.L_users": 4, "system.L_warden": 1,
+    "csi.mu_a": 0.0,
+    "env.interface_overrides.use_margin": False,
+    "power.p_max_eval_dBm": [-5, 0, 5, 10, 15, 20, 25, 30],
+    "eval.eval_p_max_during_train_dBm": [0, 10, 20, 30],
+}
+EXPERIMENTS["monet"] = {"overrides": dict(MONET_OVERRIDES), "final_sweeps": ["p_max", "eps_a", "P_J", "v_w"]}
+# chỉ sweep p_max (nhanh, dùng cho train agent / thử nhanh baseline)
+EXPERIMENTS["monet_pmax"] = {"overrides": dict(MONET_OVERRIDES), "final_sweeps": ["p_max"]}
+# cấu hình bản hội nghị (K = 4, L0 = 4: vùng bị chặn công suất của Prop. 2.5) — 1 điểm đối chiếu trong B1
+EXPERIMENTS["monet_conf"] = {"overrides": {**MONET_OVERRIDES, "system.K": 4, "system.L_warden": 4},
+                             "final_sweeps": ["p_max"]}
+
 # Kịch bản cho thuật toán có học (train lại mỗi kịch bản)
 LEARNED_EXPERIMENTS = ["default", "N4", "N8", *[f"L{L}" for L in L_VALUES], "mu_robust"]

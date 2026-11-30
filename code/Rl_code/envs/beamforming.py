@@ -90,11 +90,14 @@ def _bisect_lambda(D: torch.Tensor, Z2: torch.Tensor, p_max: torch.Tensor, n_ste
 
 def wmmse(H: torch.Tensor, Sigma_k: torch.Tensor, G0: torch.Tensor, mu_w: torch.Tensor,
           p_max: torch.Tensor, n_iter: int = 8, bisection_steps: int = 40,
-          noise: float = 1.0, W_init: torch.Tensor | None = None) -> torch.Tensor:
+          noise: float = 1.0, W_init: torch.Tensor | None = None,
+          mu_rel: torch.Tensor | None = None) -> torch.Tensor:
     """WMMSE kỳ vọng-MSE có phạt leakage   [Eq. (24)–(26)].
 
     H [B,N,K]; Sigma_k [B,K,N,N] (hiệp phương sai sai số từng user); G0 [B,N,N];
     mu_w, p_max [B]. Trả về W0 [B,N,K] với ||W0||_F^2 <= p_max.
+    mu_rel [B] (MONET, Remark 2.7): trọng số leakage chuẩn hóa MỖI vòng lặp
+        mu_it = mu_rel * tr(sum_j q_j |u_j|^2 A_j) / tr(Gamma0)   (mu_w chỉ dùng cho khởi tạo MMSE).
     """
     B, N, K = H.shape
     hk = H.transpose(1, 2)                                                   # [B,K,N]
@@ -109,7 +112,14 @@ def wmmse(H: torch.Tensor, Sigma_k: torch.Tensor, G0: torch.Tensor, mu_w: torch.
         e = (1.0 - (num.abs() ** 2) / denom).clamp_min(1e-12)                # e_k (thực, >= 0)
         q = 1.0 / e
         coef = (q * u.abs() ** 2).to(A.dtype)
-        Bm = hermitize(torch.einsum("bk,bknm->bnm", coef, A) + mu_w[:, None, None].to(A.dtype) * G0)
+        SA = torch.einsum("bk,bknm->bnm", coef, A)
+        if mu_rel is None:
+            mu_it = mu_w
+        else:
+            trA = torch.diagonal(SA, dim1=-2, dim2=-1).real.sum(-1)
+            trG = torch.diagonal(G0, dim1=-2, dim2=-1).real.sum(-1).clamp_min(1e-300)
+            mu_it = mu_rel * trA / trG
+        Bm = hermitize(SA + mu_it[:, None, None].to(A.dtype) * G0)
         C = H * (q * u)[:, None, :]                                          # c_k = q_k u_k h_k
         D, U = torch.linalg.eigh(Bm)
         Z = herm(U) @ C                                                      # [B,N,K]

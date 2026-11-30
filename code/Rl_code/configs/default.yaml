@@ -152,11 +152,32 @@ eval:
   n_tune_ep: 50                  # FPA-WMMSE: số episode validation để chọn a_mu
   tune_seed_offset: 1000000      # seed validation khác seed test
 
+monet:                           # MONET (2026-11-30): bật bằng --experiment monet | monet_pmax | monet_conf
+  enabled: false                 #   (common/experiments.py); envs/covert_env.py _monet_init, envs/robust_aod.py
+  slot_s: 0.01                   # T_s (s) [CHƯA RÕ] -> omega_w = v_w T_s / d0 (rad/slot)
+  v_w: 1.0                       # tốc độ warden (m/s), kế hoạch mục 5
+  heading_std: 0.3               # [Đề xuất] độ lệch hướng trôi góc mỗi slot (rad), random walk
+  P_J_dBm: null                  # công suất jam pha training; null = không jam (gamma_J = 0)
+  eps_a_max: 0.02                # eps_a khi không jam (rad), kế hoạch mục 5
+  c_a: 0.02                      # [CHƯA RÕ] eps_a_est = min(eps_a_max, c_a / sqrt(gamma_J))   (10)
+  delta0_max: 0.1                # delta0 khi không jam
+  c_g: 0.1                       # [CHƯA RÕ] delta0 = min(delta0_max, c_g / sqrt(gamma_J)) + xi_g tau   (10)
+  xi_g: 0.0                      # [CHƯA RÕ] trôi gain warden theo tuổi ước lượng
+  L_rho: 1.4142135623730951      # sqrt(2), Eq. (2)
+  mu_mult: 100.0                 # trọng số leakage tương đối (kế hoạch mục 5)
+  mu_norm_iter: true             # chuẩn hóa mu mỗi vòng WMMSE (Remark 2.7)
+  chi_mode: aod                  # aod = Cor. 2.3 | gain_only = chi bản hội nghị (baseline "không biết AoD")
+  gamma0_mode: aod               # aod = Gamma0 (22) | gain_only = Gamma0 bản hội nghị (chỉ null F0^)
+  obs_extra: true                # state thêm eps_rho, eps_g/||g0^||, tau/T_b, log10(1+gamma_J)
+
 sweeps:                          # tác giả chốt 2026-11-06 (K = 4 cố định)
   N_values: [4, 6, 8]
   L_values: [3, 5, 7, 9, 11, 13, 15]
   mu_a_values: [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35]
   eval_p_max_dBm: 30             # p_max cho các sweep N, L, mu_a
+  eps_a_values: [0.0, 0.005, 0.01, 0.02, 0.05, 0.1]   # MONET H1/H2 (rad)
+  P_J_dBm_values: [-10, 0, 10, 20, 30]                # MONET H5
+  v_w_values: [0, 1, 5, 10]                           # MONET H6 (m/s)
 
 runtime:
   device: auto                   # máy chạy khác máy viết code (CLAUDE.md 6.1)

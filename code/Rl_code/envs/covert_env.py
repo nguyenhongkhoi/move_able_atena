@@ -33,6 +33,8 @@ from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
 from .gradient import grad_features, grad_unit_mag, pga_target
 from .interfaces import resolve_interface
 from .positions import fpa_grid, move_and_repair
+from .robust_aod import gamma0_aod, rescale_chi_aod, rho_of_angles, robust_amp_aod
+from .utils import crandn, rand, uniform
 
 
 def _resolve_device(device) -> torch.device:
@@ -126,7 +128,170 @@ class CovertMAEnv:
         self._tpga: torch.Tensor | None = None      # đích PGA tại T hiện tại [B,N,2] (cache từ _obs)
         # True khi policy không đọc obs (baseline không học): bỏ qua gradient/đích PGA, điền 0
         self.skip_obs_features = False
+        # MONET (2026-11-30): active warden + sai số AoD theo tuổi ước lượng + cận Prop. 2.2 (khối `monet`)
+        mc = cfg.get("monet") or {}
+        self.monet = bool(mc.get("enabled", False))
+        self.mon: dict | None = None
+        if self.monet:
+            self._monet_init(mc)
         self._dims()
+
+    # ------------------------------------------------------------------ MONET
+    def _monet_init(self, mc: dict) -> None:
+        """Tham số mô hình MONET (sec_model_covertness Sec. 1.2–1.3, 2.2; kế hoạch mục 2, 5).
+
+        Ký hiệu: tau_t = (t mod T_b) + 1 (tuổi ước lượng), gamma_J = P_J beta0 d0^-alpha / sigma^2 (JNR),
+            nu^2(gamma_J)     = nu0^2 (1 + gamma_J)                                   (6)
+            eps_a_est(gamma_J) = min(eps_a_max, c_a / sqrt(gamma_J))                    (10)
+            delta0(tau)       = min(delta0_max, c_g / sqrt(gamma_J)) + xi_g tau          (10)
+            omega_w           = v_w T_s / d0                                            (4)
+            eps_rho^t         = L_rho (eps_a_est + omega_w tau_t)                       (9)*
+        (*) bản .tex ghi L_rho eps_a + omega_w tau; ở đây nhân L_rho cho cả phần trôi vì omega_w là
+            tốc độ trôi GÓC, cận ||Δrho|| <= L_rho ||Δa|| mới đúng cho mọi realization.
+        """
+        if self.warden_err_mode == "worst":
+            raise ValueError("monet: chưa hỗ trợ csi.warden_err_mode=worst")
+        self.mon_cfg = {
+            "slot_s": float(mc.get("slot_s", 0.01)),
+            "v_w": float(mc.get("v_w", 1.0)),
+            "heading_std": float(mc.get("heading_std", 0.3)),
+            "P_J_dBm": None if mc.get("P_J_dBm") is None else float(mc["P_J_dBm"]),
+            "eps_a_max": float(mc.get("eps_a_max", 0.02)),
+            "c_a": float(mc.get("c_a", 0.02)),
+            "delta0_max": float(mc.get("delta0_max", 0.1)),
+            "c_g": float(mc.get("c_g", 0.1)),
+            "xi_g": float(mc.get("xi_g", 0.0)),
+            "L_rho": float(mc.get("L_rho", math.sqrt(2.0))),
+            "mu_mult": float(mc.get("mu_mult", 100.0)),
+            "mu_norm_iter": bool(mc.get("mu_norm_iter", True)),
+            "chi_mode": str(mc.get("chi_mode", "aod")),          # aod (Prop. 2.2) | gain_only (bản hội nghị)
+            "gamma0_mode": str(mc.get("gamma0_mode", "aod")),    # aod (Gamma0 (22)) | gain_only
+            "obs_extra": bool(mc.get("obs_extra", True)),
+        }
+        for k in ("chi_mode", "gamma0_mode"):
+            if self.mon_cfg[k] not in ("aod", "gain_only"):
+                raise ValueError(f"monet.{k} phải là aod | gain_only")
+
+    def _monet_episode(self) -> None:
+        """Rút quỹ đạo AoD warden, ước lượng theo block, sai số gain theo slot (common random numbers)."""
+        mc, B, dev, g = self.mon_cfg, self.B, self.device, self.gen
+        Ns, Tb, nB, L, L0 = self.N_s, self.T_b, self.n_blocks, self.L, self.sampler.Lw
+        f64 = torch.float64
+        mask0 = self.geo.path_mask[0]                                         # [L]
+        beta_w = self.geo.beta[:, 0]                                          # beta0 d0^-alpha / sigma^2
+        gJ = (torch.zeros(B, dtype=f64, device=dev) if mc["P_J_dBm"] is None
+              else 10.0 ** ((mc["P_J_dBm"] - 30.0) / 10.0) * beta_w)
+        inv_sq = torch.where(gJ > 0, 1.0 / torch.sqrt(gJ.clamp_min(1e-300)), torch.full_like(gJ, float("inf")))
+        eps_a = torch.clamp(mc["c_a"] * inv_sq, max=mc["eps_a_max"])
+        d0g = torch.clamp(mc["c_g"] * inv_sq, max=mc["delta0_max"])
+        omega_w = mc["v_w"] * mc["slot_s"] / self.geo.dist_m[:, 0]           # [B] rad/slot
+        # quỹ đạo góc (th, ph) của từng path warden: a^{t+1} = a^t + omega_w [cos h, sin h], h ngẫu nhiên dần
+        u = rand((B, L), g, dev)
+        a0 = torch.stack([torch.arccos(1.0 - 2.0 * u), uniform((B, L), 0.0, math.pi, g, dev)], dim=-1)
+        h = uniform((B, L), 0.0, 2 * math.pi, g, dev)[:, None] + \
+            torch.cumsum(torch.randn(B, Ns, L, generator=g, device=dev, dtype=f64) * mc["heading_std"], dim=1)
+        steps = omega_w[:, None, None, None] * torch.stack([torch.cos(h), torch.sin(h)], dim=-1)
+        ang = torch.cat([a0[:, None], a0[:, None] + torch.cumsum(steps, dim=1)], dim=1)   # [B,Ns+1,L,2]
+        # ước lượng ở lúc training của block j (= ang[j T_b]) + e, ||e|| <= eps_a (đều trong hình tròn)
+        jidx = torch.arange(nB, device=dev) * Tb
+        r = eps_a[:, None, None] * torch.sqrt(rand((B, nB, L), g, dev))
+        pe = uniform((B, nB, L), 0.0, 2 * math.pi, g, dev)
+        ang_hat = ang[:, jidx] + torch.stack([r * torch.cos(pe), r * torch.sin(pe)], dim=-1)
+        m4 = mask0[None, None, :, None]
+        rho_true = rho_of_angles(ang[:, 1:]) * m4                             # slot t dùng ang[t+1]
+        rho_hat = rho_of_angles(ang_hat) * m4
+        tau = (torch.arange(Ns, device=dev) % Tb + 1).to(f64)                # [Ns]
+        eps_rho = mc["L_rho"] * (eps_a[:, None] + omega_w[:, None] * tau[None])
+        # sai số gain warden: ||dg0^t|| <= eps_g^t = delta0(tau_t) ||g0^_j||, đều trong quả cầu R^{2 L0}
+        bidx = torch.clamp(torch.arange(Ns, device=dev) // Tb, max=nB - 1)
+        g0h = self.blocks.g_hat[:, :, 0]                                      # [B,nB,L]
+        g0n = torch.linalg.vector_norm(g0h, dim=-1)                           # [B,nB]
+        eps_g = (d0g[:, None] + mc["xi_g"] * tau[None]) * g0n[:, bidx]        # [B,Ns]
+        dirn = crandn((B, Ns, L), g, dev) * mask0[None, None]
+        dirn = dirn / torch.linalg.vector_norm(dirn, dim=-1, keepdim=True).clamp_min(1e-30)
+        rad = rand((B, Ns), g, dev) ** (1.0 / (2 * L0)) * eps_g
+        g0_true = g0h[:, bidx] + dirn * rad[..., None]
+        # user: AoD biết đúng; sai số gain nu^2(gamma_J) = nu0^2 (1 + gamma_J)
+        sc = torch.sqrt(1.0 + gJ)
+        gh, gt = self.blocks.g_hat, self.blocks.g_true
+        gt[:, :, 1:] = gh[:, :, 1:] + (gt[:, :, 1:] - gh[:, :, 1:]) * sc[:, None, None, None]
+        self.geo.rho_hat[:, 1:] = self.geo.rho[:, 1:]
+        self.mon = {"rho_true": rho_true, "rho_hat": rho_hat, "eps_rho": eps_rho, "eps_g": eps_g,
+                    "g0_true": g0_true, "gammaJ": gJ, "nu": self.sampler.nu * sc, "tau": tau,
+                    "eps_a": eps_a, "omega_w": omega_w}
+
+    def _slot(self) -> int:
+        return min(self.t, self.N_s - 1)
+
+    def est_model(self, T: torch.Tensor | None = None, oracle: bool = False) -> dict:
+        """Kênh + mô hình robust tại vị trí T cho slot hiện tại.
+
+        oracle=False: những gì AP biết (ước lượng). oracle=True: kênh thật, sai số = 0 (PGA-oracle).
+        Bản hội nghị (monet tắt): y hệt estimates()/truth() cũ. MONET: gốc tọa độ ở tâm vùng,
+        AoD warden ước lượng theo block / thật theo slot, eps_g và eps_rho theo slot.
+        """
+        T = self.T if T is None else T
+        b, B, dev = self.block_idx, self.B, self.device
+        zeros = torch.zeros(B, dtype=torch.float64, device=dev)
+        if self.monet:
+            s = self._slot()
+            Tc = T - 0.5 * self.A
+            rho = (self.geo.rho if oracle else self.geo.rho_hat).clone()
+            rho[:, 0] = self.mon["rho_true"][:, s] if oracle else self.mon["rho_hat"][:, b]
+            g = (self.blocks.g_true[:, b] if oracle else self.blocks.g_hat[:, b]).clone()
+            if oracle:
+                g[:, 0] = self.mon["g0_true"][:, s]
+            eps_g = zeros if oracle else self.mon["eps_g"][:, s]
+            eps_rho = zeros if oracle else self.mon["eps_rho"][:, s]
+            nu = self.mon["nu"]
+        else:
+            Tc = T
+            rho = self.geo.rho if oracle else self.geo.rho_hat
+            g = self.blocks.g_true[:, b] if oracle else self.blocks.g_hat[:, b]
+            eps_g = zeros if oracle else self.blocks.eps_g[:, b]
+            eps_rho = zeros
+            nu = self.sampler.nu
+        F = field_response(Tc, rho, self.geo.path_mask)
+        h = channels(F, g)
+        Hc = h[:, 1:]
+        H = Hc.transpose(1, 2)
+        if oracle:
+            Sig = torch.zeros(B, self.K, self.N, self.N, dtype=H.dtype, device=dev)
+        else:
+            Sig = error_covariance(F[:, 1:], self.geo.omega[:, 1:], nu)
+        g0n = torch.linalg.vector_norm(g[:, 0], dim=-1)
+        if self.monet and self.mon_cfg["gamma0_mode"] == "aod" and not oracle:
+            G0 = gamma0_aod(h[:, 0], F[:, 0], g0n, eps_g, Tc, eps_rho)
+        else:
+            G0 = gamma0(h[:, 0], F[:, 0], eps_g)
+        return {"F": F, "Hc": Hc, "H": H, "h0": h[:, 0], "F0": F[:, 0], "Sigma_k": Sig,
+                "eps_g": eps_g, "eps_rho": eps_rho, "Tc": Tc, "g_hat": g, "g0_norm": g0n,
+                "G0": G0, "mu_ref": mu_reference(H, G0)}
+
+    def chi_rescale(self, W0: torch.Tensor, est: dict, p: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """chi theo Cor. 2.3 (MONET, chi_mode aod) hoặc Corollary 1 bản hội nghị."""
+        if self.monet and self.mon_cfg["chi_mode"] == "aod":
+            return rescale_chi_aod(W0, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
+                                   est["eps_rho"], self.sampler.Lw, p)
+        return rescale_chi(W0, est["h0"], est["F0"], est["eps_g"], p)
+
+    def robust_amp(self, W: torch.Tensor, est: dict) -> torch.Tensor:
+        """Vế trái ràng buộc covert robust mà AP dùng (bình phương = P_bar)."""
+        if self.monet and self.mon_cfg["chi_mode"] == "aod":
+            return robust_amp_aod(W, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
+                                  est["eps_rho"], self.sampler.Lw)
+        return robust_leakage_amp(W, est["h0"], est["F0"], est["eps_g"])
+
+    def mu_mmse(self, est: dict, a_mu: torch.Tensor) -> torch.Tensor:
+        """mu_w cho MMSE (26): mu_ref 10^{span a_mu} (× mu_mult khi MONET)."""
+        m = mu_from_action(a_mu, est["mu_ref"], self.mu_log_span)
+        return m * self.mon_cfg["mu_mult"] if self.monet else m
+
+    def mu_rel(self, a_mu: torch.Tensor) -> torch.Tensor | None:
+        """MONET: trọng số leakage chuẩn hóa mỗi vòng WMMSE (Remark 2.7); None = bản hội nghị."""
+        if self.monet and self.mon_cfg["mu_norm_iter"]:
+            return self.mon_cfg["mu_mult"] * 10.0 ** (self.mu_log_span * a_mu)
+        return None
 
     # ------------------------------------------------------------------ kích thước
     def _dims(self) -> None:
@@ -138,6 +303,8 @@ class CovertMAEnv:
                 self.obs_dim += 3 * N                       # hướng (2N) + log độ lớn (N) của grad R_hat
             if self.obs_target:
                 self.obs_dim += 2 * N + 1                   # (T_pga - T)/Δmax (2N) + mức tăng R_hat dự đoán (1)
+            if self.monet and self.mon_cfg["obs_extra"]:
+                self.obs_dim += 4                           # MONET: eps_rho, eps_g/||g0^||, tau/T_b, log10(1+gamma_J)
         elif self.itf["obs_mode"] == "hung":
             # h_hat_k (k=0..K) + T + p_max + mu_a
             self.obs_dim = 2 * (K + 1) * N + 2 * N + 2
@@ -198,6 +365,8 @@ class CovertMAEnv:
         self.p_max = 10.0 ** ((p_dbm - 30.0) / 10.0)
         self.geo = self.sampler.sample_geometry(B, self.gen, mu)
         self.blocks = self.sampler.sample_blocks(self.geo, self.n_blocks, self.gen)
+        if self.monet:
+            self._monet_episode()
 
         keep = self.keep_positions_default if keep_positions is None else keep_positions
         if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
@@ -205,9 +374,9 @@ class CovertMAEnv:
         self.t = 0
         # CQI ban đầu: SINR ước lượng với MMSE (mu_ref) đã rescale tại T^0 [Đề xuất]
         est = self.estimates()
-        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], est["mu_ref"], self.p_max)
-        W, _ = rescale_chi(W0, est["h0"], est["F0"], est["eps_g"],
-                           torch.full_like(self.p_max, self.p_th))
+        a0 = torch.zeros(B, dtype=torch.float64, device=dev)
+        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
+        W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
         self.W_prev = W
         self.cqi = sinr(est["Hc"], W)
         return self._obs()
@@ -219,21 +388,13 @@ class CovertMAEnv:
 
     def estimates(self, T: torch.Tensor | None = None) -> dict:
         """Mọi thứ AP biết tại vị trí T (mặc định vị trí hiện tại) cho block hiện tại."""
-        T = self.T if T is None else T
-        b = self.block_idx
-        g_hat = self.blocks.g_hat[:, b]                                   # [B,K+1,L]
-        F = field_response(T, self.geo.rho_hat, self.geo.path_mask)      # [B,K+1,L,N]
-        h = channels(F, g_hat)                                            # [B,K+1,N]
-        Sig = error_covariance(F[:, 1:], self.geo.omega[:, 1:], self.sampler.nu)   # [B,K,N,N]
-        eps_g = self.blocks.eps_g[:, b]
-        G0 = gamma0(h[:, 0], F[:, 0], eps_g)
-        Hc = h[:, 1:]                                                     # [B,K,N]
-        H = Hc.transpose(1, 2)                                            # [B,N,K]
-        return {"F": F, "Hc": Hc, "H": H, "h0": h[:, 0], "F0": F[:, 0], "Sigma_k": Sig,
-                "eps_g": eps_g, "G0": G0, "mu_ref": mu_reference(H, G0), "g_hat": g_hat}
+        return self.est_model(T, oracle=False)
 
     def truth(self, T: torch.Tensor | None = None) -> dict:
         """Kênh thật (chỉ simulator / PGA-oracle được dùng)."""
+        if self.monet:
+            e = self.est_model(T, oracle=True)
+            return {"F": e["F"], "Hc": e["Hc"], "H": e["H"], "h0": e["h0"], "F0": e["F0"], "g": e["g_hat"]}
         T = self.T if T is None else T
         b = self.block_idx
         g = self.blocks.g_true[:, b]
@@ -347,7 +508,7 @@ class CovertMAEnv:
             t_bf0 = time.perf_counter()
         est = self.estimates(T_new)
         a_mu_t = torch.zeros(B, dtype=torch.float64, device=dev) if a_mu is None else a_mu.to(torch.float64)
-        mu_w = mu_from_action(a_mu_t, est["mu_ref"], self.mu_log_span)
+        mu_w = self.mu_mmse(est, a_mu_t)
         mode = bf_mode or self.itf["bf_mode"]
         if W_fixed is not None:
             W0 = project_power(W_fixed.to(torch.complex128), self.p_max)
@@ -355,7 +516,7 @@ class CovertMAEnv:
             W0 = project_power(W_raw.to(torch.complex128), self.p_max)
         elif mode == "wmmse":
             W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
-                       self.wmmse_iters, self.bisection_steps)
+                       self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
         elif mode == "mmse":
             W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
         else:
@@ -366,7 +527,7 @@ class CovertMAEnv:
         p_eff = self.p_th * 10.0 ** (-m_db / 10.0)
         do_rescale = self.itf["rescale"] if rescale is None else rescale
         if do_rescale:
-            W, chi = rescale_chi(W0, est["h0"], est["F0"], est["eps_g"], p_eff)
+            W, chi = self.chi_rescale(W0, est, p_eff)
         else:
             W, chi = W0, torch.ones(B, dtype=torch.float64, device=dev)
         if self.timing:
@@ -383,7 +544,7 @@ class CovertMAEnv:
         rate = torch.log2(1.0 + gam).sum(-1)
         R_sum = eta * rate
         P_true = leakage_true(W, h0_true)
-        P_bar = robust_leakage_amp(W, est["h0"], est["F0"], est["eps_g"]) ** 2
+        P_bar = self.robust_amp(W, est) ** 2
         c3_ok = P_bar <= self.p_th * (1.0 + 1e-6)
 
         # 5) Reward / cost [Eq. (30)] hoặc [Gốc-Hung, Eq. (18)]
@@ -413,6 +574,9 @@ class CovertMAEnv:
             "margin_dB": m_db, "p_max_dBm": self.p_max_dBm, "mu_a": self.geo.mu_a,
             "disp_max": disp,
         }
+        if self.monet:
+            info["eps_rho"] = est["eps_rho"]
+            info["gammaJ"] = self.mon["gammaJ"]
 
         # 6) Cập nhật trạng thái
         self.T = T_new
@@ -482,6 +646,13 @@ class CovertMAEnv:
                 gain = pt["rate_tgt"] - pt["rate0"]
                 parts += [((pt["T_target"] - self.T) / self.dmax).reshape(B, -1),
                           (torch.sign(gain) * torch.log1p(gain.abs()))[:, None]]
+        if self.monet and self.mon_cfg["obs_extra"] and self.itf["obs_mode"] != "hung":
+            s = self._slot()
+            parts.append(torch.stack([
+                est["eps_rho"] / 0.1,
+                est["eps_g"] / est["g0_norm"].clamp_min(1e-300),
+                torch.full((B,), float(self.mon["tau"][s]) / self.T_b, dtype=torch.float64, device=self.device),
+                torch.log10(1.0 + self.mon["gammaJ"]) / 2.0], dim=-1))
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
         return obs

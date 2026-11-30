@@ -12,33 +12,18 @@ from __future__ import annotations
 
 import torch
 
-from envs.beamforming import gamma0, mmse_precoder, mu_reference, sinr
-from envs.channel import channels, error_covariance, field_response
-from envs.covert import rescale_chi
+from envs.beamforming import mmse_precoder, sinr
 from envs.positions import clip_displacement, move_and_repair, project_box
 
 
 def rate_and_W(env, T: torch.Tensor, oracle: bool) -> tuple[torch.Tensor, torch.Tensor]:
-    """Sum rate (ước lượng hoặc thật) của MMSE + chi tại vị trí T — khả vi theo T."""
-    b = env.block_idx
-    if oracle:
-        rho, g = env.geo.rho, env.blocks.g_true[:, b]
-        eps = torch.zeros(env.B, dtype=torch.float64, device=env.device)
-    else:
-        rho, g = env.geo.rho_hat, env.blocks.g_hat[:, b]
-        eps = env.blocks.eps_g[:, b]
-    F = field_response(T, rho, env.geo.path_mask)
-    h = channels(F, g)
-    Hc = h[:, 1:]
-    H = Hc.transpose(1, 2)
-    if oracle:
-        Sig = torch.zeros(env.B, env.N, env.N, dtype=H.dtype, device=env.device)
-    else:
-        Sig = error_covariance(F[:, 1:], env.geo.omega[:, 1:], env.sampler.nu).sum(1)
-    G0 = gamma0(h[:, 0], F[:, 0], eps)
-    W0 = mmse_precoder(H, Sig, G0, mu_reference(H, G0), env.p_max)
-    W, _ = rescale_chi(W0, h[:, 0], F[:, 0], eps, torch.full_like(env.p_max, env.p_th))
-    rate = torch.log2(1.0 + sinr(Hc, W)).sum(-1)
+    """Sum rate (ước lượng hoặc thật) của MMSE + chi tại vị trí T — khả vi theo T.
+    MONET (2026-11-30): lấy kênh + Gamma0 + chi từ env (est_model / chi_rescale); bản hội nghị y hệt cũ."""
+    est = env.est_model(T, oracle=oracle)
+    a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
+    W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
+    W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))
+    rate = torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
     return rate, W
 
 

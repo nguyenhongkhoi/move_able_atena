@@ -1,0 +1,119 @@
+"""Kiểm mô hình MONET (2026-11-30): active warden, cận Prop. 2.2, chi Cor. 2.3, Gamma0 (22)."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import torch
+
+from common.config_manager import apply_experiment, load_config, set_by_dotted
+from envs import CovertMAEnv
+from envs.robust_aod import K0, gamma0_aod, theta_bound
+
+CFG = Path(__file__).resolve().parents[1] / "configs" / "default.yaml"
+
+
+def _cfg(exp: str = "monet_pmax", **sets) -> dict:
+    cfg = apply_experiment(load_config(CFG), exp)
+    set_by_dotted(cfg, "time.N_s", 12)
+    set_by_dotted(cfg, "time.T_b", 4)
+    set_by_dotted(cfg, "beamforming.wmmse_iters", 3)
+    set_by_dotted(cfg, "env.pga_target_iters", 2)
+    for k, v in sets.items():
+        set_by_dotted(cfg, k.replace("__", "."), v)
+    return cfg
+
+
+def test_dims():
+    env = CovertMAEnv(_cfg(), n_envs=2, device="cpu", seed=0)
+    N = env.N
+    assert env.act_dim == 3 * N + 1                     # bỏ margin
+    base = CovertMAEnv(_cfg(monet__obs_extra=False), n_envs=2, device="cpu", seed=0)
+    assert env.obs_dim == base.obs_dim + 4
+    obs = env.reset(seed=1, p_max_dBm=30.0)
+    assert obs.shape == (2, env.obs_dim) and torch.isfinite(obs).all()
+
+
+def test_aod_error_within_bound():
+    """||rho_true^t - rho_hat_j|| <= eps_rho^t cho mọi slot, mọi path warden (v_w lớn, eps_a lớn)."""
+    env = CovertMAEnv(_cfg(monet__v_w=10.0, monet__eps_a_max=0.1, system__L_warden=2),
+                      n_envs=16, device="cpu", seed=0)
+    env.reset(seed=3, p_max_dBm=30.0)
+    m = env.mon
+    L0 = env.sampler.Lw
+    bidx = torch.clamp(torch.arange(env.N_s) // env.T_b, max=env.n_blocks - 1)
+    d = torch.linalg.vector_norm(m["rho_true"][:, :, :L0] - m["rho_hat"][:, bidx, :L0], dim=-1)   # [B,Ns,L0]
+    assert (d <= m["eps_rho"][..., None] + 1e-12).all()
+    assert (d.amax() > 0.2 * m["eps_rho"].amax())        # không suy biến
+    # sai số gain trong quả cầu
+    g0h = env.blocks.g_hat[:, bidx, 0]
+    dg = torch.linalg.vector_norm(m["g0_true"] - g0h, dim=-1)
+    assert (dg <= m["eps_g"] * (1 + 1e-9)).all()
+
+
+def test_theta_bound_valid():
+    """||Delta F0 W||_2 <= theta(W, T) với Delta rho bất kỳ trong quả cầu eps_rho (Prop. 2.2)."""
+    torch.manual_seed(0)
+    B, N, K, L0 = 64, 6, 3, 2
+    Tc = (torch.rand(B, N, 2, dtype=torch.float64) - 0.5) * 4.0
+    rho = torch.randn(B, L0, 2, dtype=torch.float64) * 0.5
+    eps = torch.rand(B, dtype=torch.float64) * 0.1
+    d = torch.randn(B, L0, 2, dtype=torch.float64)
+    d = d / torch.linalg.vector_norm(d, dim=-1, keepdim=True) * eps[:, None, None] * torch.rand(B, L0, 1, dtype=torch.float64)
+    ph_hat = K0 * torch.einsum("bnd,bld->bln", Tc, rho)
+    ph = K0 * torch.einsum("bnd,bld->bln", Tc, rho + d)
+    F_hat = torch.polar(torch.ones_like(ph_hat), ph_hat)
+    dF = torch.polar(torch.ones_like(ph), ph) - F_hat
+    W = torch.complex(torch.randn(B, N, K, dtype=torch.float64), torch.randn(B, N, K, dtype=torch.float64))
+    lhs = torch.linalg.matrix_norm(dF @ W, ord=2)
+    assert (lhs <= theta_bound(W, F_hat, Tc, eps, L0) * (1 + 1e-9)).all()
+
+
+def test_gamma0_aod_term_low_rank():
+    torch.manual_seed(1)
+    B, N, L0 = 4, 7, 1
+    Tc = (torch.rand(B, N, 2, dtype=torch.float64) - 0.5) * 4.0
+    F0 = torch.polar(torch.ones(B, L0, N, dtype=torch.float64), torch.rand(B, L0, N, dtype=torch.float64) * 6.28)
+    z = torch.zeros(B, N, dtype=torch.complex128)
+    G = gamma0_aod(z, F0, torch.ones(B, dtype=torch.float64), torch.zeros(B, dtype=torch.float64),
+                   Tc, torch.full((B,), 0.05, dtype=torch.float64))
+    ev = torch.linalg.eigvalsh(G)
+    assert (ev[:, : N - 2 * L0].abs() < 1e-9 * ev[:, -1:]).all()          # hạng <= 2 L0
+
+
+def test_robust_chi_never_violates():
+    """chi theo Cor. 2.3: không slot nào vi phạm covert thật, kể cả sai số AoD lớn + warden nhanh + jam."""
+    cfg = _cfg(monet__v_w=10.0, monet__eps_a_max=0.1, monet__P_J_dBm=20.0)
+    env = CovertMAEnv(cfg, n_envs=16, device="cpu", seed=0)
+    g = torch.Generator().manual_seed(0)
+    for ep in range(2):
+        env.reset(seed=10 + ep, p_max_dBm=30.0)
+        for _ in range(env.N_s):
+            a = torch.rand(env.B, env.act_dim, generator=g) * 2 - 1
+            _, _, _, _, info = env.step(a)
+            assert not info["viol"].any()
+            assert (info["P_w_true"] <= info["P_w_bar"] * (1 + 1e-9)).all()
+
+
+def test_gain_only_design_is_unsafe():
+    """Baseline bản hội nghị (chi bỏ qua AoD) vi phạm khi eps_a lớn -> lý do của Prop. 2.2 (H1)."""
+    cfg = _cfg(monet__eps_a_max=0.1, monet__chi_mode="gain_only", monet__gamma0_mode="gain_only")
+    env = CovertMAEnv(cfg, n_envs=32, device="cpu", seed=0)
+    env.reset(seed=5, p_max_dBm=30.0)
+    n_viol = 0
+    for _ in range(env.N_s):
+        _, _, _, _, info = env.step_controls(a_mu=torch.zeros(env.B, dtype=torch.float64))
+        n_viol += int(info["viol"].sum())
+    assert n_viol > 0
+
+
+def test_conference_mode_untouched():
+    """monet tắt: est_model trùng công thức cũ (gốc tọa độ, Gamma0, chi) — các test cũ phủ phần còn lại."""
+    cfg = load_config(CFG)
+    set_by_dotted(cfg, "time.N_s", 6)
+    env = CovertMAEnv(cfg, n_envs=3, device="cpu", seed=0)
+    env.reset(seed=2, p_max_dBm=20.0)
+    assert not env.monet and env.mon is None
+    est = env.estimates()
+    assert torch.equal(est["Tc"], env.T) and (est["eps_rho"] == 0).all()
+    assert math.isclose(float(env.mu_mmse(est, torch.zeros(3, dtype=torch.float64))[0]), float(est["mu_ref"][0]))

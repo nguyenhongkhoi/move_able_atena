@@ -21,7 +21,7 @@ from typing import Callable
 import torch
 
 from common.best_tracker import update_leaderboard
-from common.config_manager import add_common_args, config_from_args, get_by_dotted
+from common.config_manager import add_common_args, config_from_args, get_by_dotted, set_by_dotted
 from common.console import safe_print, setup_utf8_stdout
 from common.logger import write_csv
 from common.plotter import plot_run
@@ -139,6 +139,28 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     return out
 
 
+# sweep MONET: tên -> (khóa cấu hình, khóa danh sách giá trị trong `sweeps`)
+MONET_SWEEPS = {
+    "eps_a": ("monet.eps_a_max", "eps_a_values"),
+    "P_J": ("monet.P_J_dBm", "P_J_dBm_values"),
+    "v_w": ("monet.v_w", "v_w_values"),
+}
+
+
+def _point_key(p: dict) -> tuple:
+    return (p["p_max_dBm"], p["mu_a"], tuple(sorted((p.get("set") or {}).items())))
+
+
+def _cfg_for(cfg: dict, sets: tuple) -> dict:
+    if not sets:
+        return cfg
+    import copy
+    c = copy.deepcopy(cfg)
+    for k, v in sets:
+        set_by_dotted(c, k, v)
+    return c
+
+
 def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
     """Danh sách điểm cần ghi ra eval_sweep.csv theo eval.final_sweeps."""
     ev, sw = cfg["eval"], cfg.get("sweeps", {})
@@ -157,6 +179,11 @@ def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
         elif s == "mu_a":
             for mu in sw.get("mu_a_values", [0.0]):
                 pts.append({"sweep": "mu_a", "x": float(mu), "p_max_dBm": eval_p, "mu_a": float(mu)})
+        elif s in MONET_SWEEPS:
+            # MONET (2026-11-30): H1/H2 eps_a, H5 P_J, H6 v_w — mỗi điểm đặt một khóa cấu hình
+            key, values_key = MONET_SWEEPS[s]
+            for v in sw.get(values_key, []):
+                pts.append({"sweep": s, "x": float(v), "p_max_dBm": eval_p, "mu_a": mu0, "set": {key: float(v)}})
         else:
             raise ValueError(f"sweep không hỗ trợ: {s}")
     summary_key = (float(cfg["power"].get("summary_p_max_dBm", eval_p)), mu0)
@@ -180,20 +207,23 @@ def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
     """Đánh giá cuối: ghi eval_sweep.csv + summary.csv, cập nhật leaderboard, vẽ hình run."""
     pts, skey = _points(cfg)
     n_ep = int(cfg["eval"].get("n_eval_ep_final", 200))
-    keys = list(dict.fromkeys([(p["p_max_dBm"], p["mu_a"]) for p in pts] + [skey]))
+    skey = (skey[0], skey[1], ())
+    keys = list(dict.fromkeys([_point_key(p) for p in pts] + [skey]))
     res: dict = {}
     t0 = time.perf_counter()
-    for i, (p, mu) in enumerate(keys):
-        res[(p, mu)] = evaluate_point(cfg, policy, p, mu, n_ep, device)
-        m = res[(p, mu)]
-        safe_print(f"  [eval {i + 1}/{len(keys)}] p_max={p:g} dBm, mu={mu:g}: R_bar={m['R_bar']:.4f} "
+    for i, key in enumerate(keys):
+        p, mu, sets = key
+        res[key] = evaluate_point(_cfg_for(cfg, sets), policy, p, mu, n_ep, device)
+        m = res[key]
+        tag = "".join(f", {k.split('.')[-1]}={v:g}" for k, v in sets)
+        safe_print(f"  [eval {i + 1}/{len(keys)}] p_max={p:g} dBm, mu={mu:g}{tag}: R_bar={m['R_bar']:.4f} "
                    f"(raw {m['R_bar_raw']:.4f}) viol={m['viol_rate']:.4f} chi={m['chi_mean']:.4f} "
                    f"t={m['inference_time_ms']:.3f} ms/slot")
     eval_time = time.perf_counter() - t0
     info = run_info(cfg, run)
     rows = []
     for p in pts:
-        m = res[(p["p_max_dBm"], p["mu_a"])]
+        m = res[_point_key(p)]
         rows.append({**info, "sweep": p["sweep"], "x": p["x"], "p_max_dBm": p["p_max_dBm"],
                      "mu_a_eval": p["mu_a"], **m})
     write_csv(run.path / "eval_sweep.csv", rows)

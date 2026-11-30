@@ -61,9 +61,13 @@ def channels(F: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
     return torch.einsum("bkln,bkl->bkn", F.conj(), g)
 
 
-def error_covariance(F: torch.Tensor, omega: torch.Tensor, nu: float) -> torch.Tensor:
-    """Sigma_{e,k} = nu^2 F_k^H D_k F_k  -> [B, K+1, N, N]   [Của tôi, Eq. (7)]."""
-    return (nu ** 2) * torch.einsum("bkln,bkl,bklm->bknm", F.conj(), omega.to(F.dtype), F)
+def error_covariance(F: torch.Tensor, omega: torch.Tensor, nu) -> torch.Tensor:
+    """Sigma_{e,k} = nu^2 F_k^H D_k F_k  -> [B, K+1, N, N]   [Của tôi, Eq. (7)].
+    nu: số thực, hoặc tensor [B] (MONET: nu^2(gamma_J) = nu0^2 (1 + gamma_J) theo từng instance)."""
+    S = torch.einsum("bkln,bkl,bklm->bknm", F.conj(), omega.to(F.dtype), F)
+    if torch.is_tensor(nu):
+        return (nu ** 2).to(S.real.dtype)[:, None, None, None] * S
+    return (nu ** 2) * S
 
 
 class ChannelSampler:
