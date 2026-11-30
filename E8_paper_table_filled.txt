@@ -1,0 +1,445 @@
+%
+\documentclass[runningheads]{llncs}
+%
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{newtxtext}
+\usepackage[varvw]{newtxmath}       % selects Times Roman as basic font
+\usepackage{graphicx}
+\usepackage{xcolor}
+% Red markers for values that must be filled in from the code before submission.
+% Remove this macro (and all \todo{...}) in the final version.
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+%
+\begin{document}
+%
+\title{Movable-Antenna-Assisted Multiuser Covert Communications with Imperfect CSI: A Deep Reinforcement Learning Approach}
+\titlerunning{MA-Assisted Covert Com. with Imperfect CSI: A DRL Approach}
+%
+\author{Do Quang Thinh\inst{1}\orcidID{0009-0000-1743-0582} \and Nguyen Hong Khoi\inst{1}\orcidID{0009-0005-0425-3499}
+\and Nguyen Minh Quan\inst{1} \and
+Trinh Van Chien\inst{1}\orcidID{0000-0002-5675-8414}}
+%
+\authorrunning{Do et al.}
+%
+\institute{School of Information and Communications Technology, Hanoi University of Science and Technology, Hanoi 10000, Vietnam
+}
+%
+\maketitle              % typeset the header of the contribution
+%
+\begin{abstract}
+Covert communication hides a transmission from an adversary, and movable antennas (MAs) provide spatial flexibility that can strengthen covertness. Existing MA-aided covert designs, however, assume perfect knowledge of the warden's channel and rely on computationally heavy iterative optimization. This paper studies a multiuser MA-aided covert system in which a passive warden performs energy detection under noise-power uncertainty and the access point has only imperfect warden channel state information (CSI). We derive a robust leakage constraint that guarantees the target detection error probability (DEP) for every warden channel error within a bounded set, and show that it can be met exactly by scaling the beamformer with a single scalar. We then propose an optimization-driven deep reinforcement learning (DRL) framework based on Lagrangian proximal policy optimization (PPO). In each slot, the agent decides how far each antenna moves toward a target obtained by projected gradient ascent (PGA), adds a residual position correction, and selects the leakage weight of a weighted minimum mean-square error (WMMSE) precoder and a covertness safety margin; the beamformer is then obtained by an expected-MSE WMMSE iteration followed by robust rescaling. Simulations show that the framework satisfies the covertness constraint in every slot, achieves a higher sum covert rate than state-of-the-art baselines, and runs about three times faster than block successive upper-bound minimization. We also characterize the number of spatial degrees of freedom available for robustly nulling the warden in terms of the numbers of antennas, users, and warden paths.
+
+\keywords{Movable antenna \and Covert communications \and Imperfect CSI \and Deep reinforcement learning.}
+\end{abstract}
+%
+\section{Introduction}
+Next-generation wireless networks must deliver high data rates while also protecting the confidentiality of transmissions. Covert communication, also known as communication with low probability of detection (LPD), approaches this goal at the physical layer: it hides the very existence of a transmission from an adversary, called the \emph{warden}, so that the warden's observations remain statistically indistinguishable from background noise~\cite{bash13}. Uncertainty in the warden's noise power can be exploited to make covert transmission easier~\cite{zhou19}. How well a transmitter can suppress the signal leaking toward the warden depends on the spatial degrees of freedom (DoF) offered by its antenna array.
+
+Movable antennas (MAs), whose positions can be adjusted within a prescribed region, provide additional spatial DoF without extra antenna elements or radio-frequency (RF) chains~\cite{zhu24mag,zhu24model}. By repositioning its antennas, the transmitter reshapes the effective channels, strengthening the desired signals and weakening the unwanted leakage. This capability has been exploited to secure transmissions against eavesdroppers~\cite{hu24spl,hu24tmc,cheng24icassp,tang25}. For covert communication, an early study employed a movable frequency-diverse array to serve a single user~\cite{cheng24fda}. More recently, Mao \emph{et al.}~\cite{mao25} considered a multiuser system with a two-dimensional MA array under a covertness constraint with noise uncertainty, and proposed a block successive upper-bound minimization (BSUM) algorithm that combines a WMMSE reformulation and a proximal distance algorithm (PDA) for beamforming with successive convex approximation (SCA) for antenna positioning.
+
+Two issues limit the practicality of this design. First, it assumes that the access point (AP) knows the warden's channel perfectly. The channel of a passive warden can only be estimated imperfectly, even with dedicated techniques such as Ghostbuster~\cite{chaman18}, so a meaningful covertness guarantee must account for estimation errors. Second, the algorithm solves a sequence of convex programs for antenna positioning and beamforming and must be rerun whenever the channel changes, which is computationally expensive.
+
+Deep reinforcement learning (DRL) is a natural tool for such sequential decision problems and has been applied to antenna positioning and beamforming in fluid- and movable-antenna systems~\cite{wang24fas,weng24}. In particular, Hung \emph{et al.}~\cite{hung25} used PPO for secure integrated sensing and communication under imperfect eavesdropper CSI, with the agent directly outputting the beamformers and antenna positions. In covert communication, however, the DEP constraint must hold in every slot. Assigning zero reward to infeasible actions, as in~\cite{hung25}, then yields an extremely sparse learning signal. We therefore follow the optimization-driven DRL paradigm~\cite{lin20}, in which the agent steers lightweight model-based optimization steps instead of learning antenna positions and beamformers from scratch.
+
+The main contributions of this paper are as follows:
+\begin{itemize}
+    \item We develop a multiuser MA-aided covert communication model with a passive warden. Channel errors are modeled in the path domain, so that their dependence on the antenna positions is captured explicitly; the user channels have statistical errors, whereas the warden channel has bounded errors.
+
+    \item We derive a robust leakage constraint that guarantees the target DEP for every warden channel error in a prescribed uncertainty set (Proposition~\ref{prop:robust}), show that it can be enforced exactly by scalar rescaling of the beamformer (Corollary~\ref{cor:rescale}), and show that $N\ge K+L_0$ antennas are needed to robustly null the warden while zero-forcing $K$ users.
+
+    \item We propose an optimization-driven DRL framework based on Lagrangian PPO. PGA supplies antenna-position targets, while an expected-MSE WMMSE precoder accounts for the user CSI uncertainty and penalizes the warden leakage, followed by exact robust rescaling. Because the beamformer is computed by the model-based optimizer rather than output by the agent, the action space shrinks from $2N+2NK$ to $3N+2$ dimensions.
+
+    \item We formulate sum covert rate maximization as a constrained Markov decision process (CMDP), in which the rewards and costs are evaluated on the true channel while the policy observes only channel estimates. Simulations show zero covertness violations and the highest sum covert rate among all schemes operating with imperfect CSI, including fixed-antenna and PGA-based schemes, BSUM-PDA~\cite{mao25}, and the PPO and TD3 designs of~\cite{hung25}.
+\end{itemize}
+
+The rest of the paper is organized as follows. Section~\ref{sec:model} presents the system model. Sections~\ref{sec:cov} and~\ref{sec:prob} analyze covertness and formulate the problem. Section~\ref{sec:fw} develops the proposed framework, Section~\ref{sec:eval} reports simulation results, and Section~\ref{sec:concl} concludes the paper.
+
+\emph{Notation.} Boldface lowercase and uppercase letters denote vectors and matrices, respectively; $(\cdot)^{T}$ and $(\cdot)^{H}$ denote the transpose and conjugate transpose; $\|\cdot\|$ is the Euclidean norm, $\|\cdot\|_2$ the spectral norm, and $\|\cdot\|_F$ the Frobenius norm; $\mathcal{CN}(0,\sigma^2)$ is the circularly symmetric complex Gaussian distribution; and $[x]_+=\max(x,0)$.
+
+\section{System Model}\label{sec:model}
+\subsection{Channel Model}
+We consider the downlink of a multiuser covert communication system. An AP located at the origin is equipped with $N$ MAs, each of which can move within the square region $\mathcal M=[0,A]^2$. The AP sends confidential data to $K$ single-antenna users at fixed positions. Meanwhile, a single-antenna passive warden monitors the spectrum to decide whether the AP is transmitting. Since the warden never transmits, the AP can estimate its channel only imperfectly.
+
+Let $\mathbf t_n^t\in\mathcal M$ denote the position of the $n$-th MA in slot $t$, and let $\mathbf T^t=[\mathbf t_1^t,\dots,\mathbf t_N^t]$. Index $k=0$ refers to the warden and $k=1,\dots,K$ to the users; node $k$ is reached through $L_k$ propagation paths. Following the field-response model~\cite{zhu24model,mao25}, the channel from the AP to node $k$ is
+\begin{equation}
+    \mathbf h_k(\mathbf T)=\mathbf F_k^{H}(\mathbf T)\,\mathbf g_k,\qquad
+    \mathbf F_k(\mathbf T)=[\mathbf f_k(\mathbf t_1),\dots,\mathbf f_k(\mathbf t_N)]\in\mathbb C^{L_k\times N}, \label{eq:fr}
+\end{equation}
+where $[\mathbf f_k(\mathbf t_n)]_\ell=e^{j\frac{2\pi}{\lambda}\mathbf t_n^{T}\boldsymbol\rho_{k,\ell}}$ is the field-response vector, $\lambda$ is the carrier wavelength, $\boldsymbol\rho_{k,\ell}$ is the virtual angle of departure (AoD) of the $\ell$-th path, and $\mathbf g_k\in\mathbb C^{L_k}$ collects the complex path gains. Since $\mathbf h_k$ lies in the span of $L_k$ field-response vectors whose entries depend on the antenna positions, moving the antennas changes how the path gains combine at the array; this is the source of the spatial DoF exploited by MAs.
+
+\emph{Users.} The user channels follow a Rician model with factor $\kappa_k$, consisting of one line-of-sight (LoS) path and $L_k-1$ non-LoS paths, with large-scale gain $\beta_k=\beta_0 d_k^{-\alpha_{\rm pl}}$, where $d_k$ is the AP-user distance, $\beta_0$ the reference gain at $1$~m, and $\alpha_{\rm pl}$ the path-loss exponent.
+
+\emph{Warden.} The warden channel undergoes Rayleigh fading with independent path gains and large-scale gain $\beta_0 d_0^{-\alpha_{\rm pl}}$. When $L_0<N$, the warden channel lies in an $L_0$-dimensional subspace, i.e., it is spatially correlated across the antennas; the field-response model captures this correlation naturally. All path gains remain constant within a block of $T_b$ slots and are redrawn independently at block boundaries.
+
+\subsection{Imperfect CSI}
+The AP knows only estimates $\hat{\mathbf g}_k$ of the path gains. The estimation errors are statistical for the users and bounded for the warden.
+
+\emph{Users:} $\mathbf g_k=\hat{\mathbf g}_k+\Delta\mathbf g_k$, where $\Delta\mathbf g_k\sim\mathcal{CN}(\mathbf 0,\nu^2\mathbf D_k)$ is independent of $\hat{\mathbf g}_k$, $\mathbf D_k$ is the diagonal matrix of average path powers, and $\nu^2$ controls the estimation accuracy. The resulting error covariance of the effective channel is
+\begin{equation}
+    \boldsymbol\Sigma_{e,k}(\mathbf T)=\nu^2\mathbf F_k^H(\mathbf T)\mathbf D_k\mathbf F_k(\mathbf T),
+\end{equation}
+which depends on the antenna positions through $\mathbf F_k(\mathbf T)$ and is used by the expected-MSE WMMSE precoder in Section~\ref{sec:bf}.
+% CHECK against the code: user errors must be generated as g = g_hat + dg with dg independent of g_hat.
+
+\emph{Warden:} The AP knows the warden's path directions but not its fading gains:
+\begin{equation}
+    \mathbf g_0=\hat{\mathbf g}_0+\Delta\mathbf g_0,\qquad
+    \|\Delta\mathbf g_0\|\le\varepsilon_g\triangleq\delta_0\|\hat{\mathbf g}_0\|,
+    \label{eq:werr}
+\end{equation}
+where $\delta_0$ is the relative error bound. This bounded model allows covertness to be guaranteed for all admissible errors, and the radius $\varepsilon_g$ depends only on the estimate, so the AP can compute it. In the simulations, $\Delta\mathbf g_0$ is drawn within this ball. Errors in the path angles are not considered and fall outside the guarantee derived below.
+% CHECK against the code: how dg_0 is drawn inside the ball (e.g., uniform direction, uniform radius).
+
+The policy in the proposed framework uses only the estimates and their uncertainty parameters. The true channels are used by the simulator solely to evaluate rewards and covertness costs.
+
+\subsection{Signal Model and MA Motion}
+The AP transmits $\mathbf x=\sum_{i=1}^K\mathbf w_i s_i$, where $s_i$ is the data symbol of user $i$ with $\mathbb E|s_i|^2=1$, and $\mathbf W=[\mathbf w_1,\dots,\mathbf w_K]$ is the beamforming matrix. User $k$ receives $y_k=\mathbf h_k^{H}\mathbf x+n_k$ with $n_k\sim\mathcal{CN}(0,\sigma^2)$, so its signal-to-interference-plus-noise ratio (SINR) and rate are
+\begin{equation}
+    \gamma_k=\frac{|\mathbf h_k^{H}\mathbf w_k|^2}{\sum_{i\ne k}|\mathbf h_k^{H}\mathbf w_i|^2+\sigma^2},\qquad
+    R_k=\log_2(1+\gamma_k).
+\end{equation}
+The rates used as learning rewards are computed with the true channels, whereas $\hat\gamma_k$ denotes the SINR computed with the estimate $\hat{\mathbf h}_k=\mathbf F_k^H\hat{\mathbf g}_k$.
+
+Let $\mathbf d_n^t=\mathbf t_n^t-\mathbf t_n^{t-1}$ be the displacement of antenna $n$ in slot $t$. The antennas move simultaneously at speed $v_{\max}$, so the motion takes $\max_n\|\mathbf d_n^t\|/v_{\max}$ seconds, during which the AP stays silent and no leakage occurs. The maximum displacement per slot of duration $T_s$ is set to $\Delta_{\max}=\varsigma_m v_{\max}T_s$, so that motion occupies at most a fraction $\varsigma_m$ of a slot. The fraction of slot $t$ left for transmission and the effective sum rate are therefore
+\begin{equation}
+    \eta_{\rm mov}^t=1-\varsigma_m\frac{\max_n\|\mathbf d_n^t\|}{\Delta_{\max}},\qquad
+    R_{\rm sum}^t=\eta_{\rm mov}^t\sum_{k=1}^KR_k^t. \label{eq:rsum}
+\end{equation}
+
+\section{Covertness Analysis}\label{sec:cov}
+\subsection{Detection at the Warden}
+The warden measures its average received power over a large number of samples and tests $\mathcal H_0$ (the AP is silent) against $\mathcal H_1$ (the AP is transmitting). Under $\mathcal H_1$, the received signal power is $P_w(\mathbf W,\mathbf T)=\|\mathbf W^{H}\mathbf h_0(\mathbf T)\|^2$, referred to as the leakage power. The warden's noise power $\sigma_w^2$ is unknown to it and follows a log-uniform distribution over $[\hat\sigma_w^2/\tau,\ \tau\hat\sigma_w^2]$, where $\hat\sigma_w^2$ is the nominal noise power and $\tau\ge1$ quantifies the uncertainty. We consider the most capable warden, which knows $P_w$ and uses the optimal detection threshold. With equal priors, the DEP is the sum of the false-alarm and missed-detection probabilities.
+
+\begin{lemma}\label{lem:dep}
+For $P_w\le\hat\sigma_w^2(\tau^2-1)/\tau$, the minimum DEP achieved by the optimal threshold is
+\begin{equation}
+    \xi^*(P_w)=1-\frac{1}{2\ln\tau}\ln\left(1+\frac{\tau P_w}{\hat\sigma_w^2}\right). \label{eq:dep}
+\end{equation}
+\end{lemma}
+\begin{proof}
+For a threshold $\Gamma\ge P_w+\hat\sigma_w^2/\tau$, the sum of the false-alarm and missed-detection probabilities increases with $\Gamma$, whereas for smaller $\Gamma$ the missed-detection probability is zero and the false-alarm probability decreases with $\Gamma$. The optimal threshold is therefore $\Gamma^*=P_w+\hat\sigma_w^2/\tau$, at which the DEP equals $\Pr(\sigma_w^2>\Gamma^*)$; evaluating this probability under the log-uniform distribution gives~(\ref{eq:dep}). The condition on $P_w$ ensures $\Gamma^*\le\tau\hat\sigma_w^2$. The result agrees with~\cite{mao25}.
+\end{proof}
+
+Requiring $\xi^*\ge1-\epsilon_c$, where $\epsilon_c$ specifies the covertness level, yields an upper bound on the leakage power:
+\begin{equation}
+    P_w\le p_{\rm th}\triangleq\hat\sigma_w^2\,\frac{\tau^{2\epsilon_c}-1}{\tau}.
+    \label{eq:pth}
+\end{equation}
+For $\epsilon_c\le1$, $p_{\rm th}$ does not exceed the validity limit in Lemma~\ref{lem:dep}, so the lemma applies whenever~(\ref{eq:pth}) holds.
+
+\subsection{Robust Covertness under Imperfect Warden CSI}
+Since $\mathbf h_0$ is unknown, the AP cannot evaluate $P_w$, but it can bound it from above. Substituting $\mathbf h_0=\hat{\mathbf h}_0+\mathbf F_0^{H}\Delta\mathbf g_0$ and using $\|(\mathbf F_0\mathbf W)^H\Delta\mathbf g_0\|\le\|\mathbf F_0\mathbf W\|_2\|\Delta\mathbf g_0\|$ together with the triangle inequality gives $\|\mathbf W^{H}\mathbf h_0\|\le\|\mathbf W^{H}\hat{\mathbf h}_0\|+\varepsilon_g\|\mathbf F_0\mathbf W\|_2$. We therefore define the worst-case leakage power as
+\begin{equation}
+    \bar P_w(\mathbf W,\mathbf T)=\Big(\|\mathbf W^{H}\hat{\mathbf h}_0(\mathbf T)\|+\varepsilon_g\|\mathbf F_0(\mathbf T)\mathbf W\|_2\Big)^2 .
+\end{equation}
+
+\begin{proposition}\label{prop:robust}
+If $\bar P_w(\mathbf W,\mathbf T)\le p_{\rm th}$, then $P_w\le p_{\rm th}$ and hence $\xi^*(P_w)\ge1-\epsilon_c$ for every $\Delta\mathbf g_0$ satisfying $\|\Delta\mathbf g_0\|\le\varepsilon_g$.
+\end{proposition}
+\begin{proof}
+The bound above gives $P_w\le\bar P_w$, and $\bar P_w\le p_{\rm th}$ by hypothesis. Since $\xi^*(\cdot)$ is decreasing, $\xi^*(P_w)\ge\xi^*(p_{\rm th})=1-\epsilon_c$.
+\end{proof}
+
+The condition is sufficient but conservative, since the bound may be loose even for the least favorable error. We adopt it as the covertness constraint:
+\begin{equation}
+    \text{(C3)}\qquad \|\mathbf W^{H}\hat{\mathbf h}_0(\mathbf T)\|+\varepsilon_g\|\mathbf F_0(\mathbf T)\mathbf W\|_2\le\sqrt{p_{\rm th}} .
+    \label{eq:c3}
+\end{equation}
+The left-hand side of (C3) is positively homogeneous of degree one in $\mathbf W$, so any beamformer that violates (C3) can be made feasible by scaling it down.
+
+\begin{corollary}\label{cor:rescale}
+For any $\mathbf W_0\neq\mathbf 0$, any positions $\mathbf T$ and any $p\le p_{\rm th}$, let
+\begin{equation}
+    \chi=\min\!\left(1,\ \frac{\sqrt{p}}{\|\mathbf W_0^{H}\hat{\mathbf h}_0\|+\varepsilon_g\|\mathbf F_0\mathbf W_0\|_2}\right), \label{eq:chi}
+\end{equation}
+with $\chi=1$ when the denominator vanishes. Then $\mathbf W=\chi\mathbf W_0$ satisfies (C3) and $\|\mathbf W\|_F\le\|\mathbf W_0\|_F$; moreover, (C3) holds with equality when $p=p_{\rm th}$ and $\chi<1$.
+\end{corollary}
+\begin{proof}
+By homogeneity, the left-hand side of (C3) evaluated at $\chi\mathbf W_0$ equals $\chi$ times its value at $\mathbf W_0$, which is at most $\sqrt{p}\le\sqrt{p_{\rm th}}$ by the choice of $\chi$. The norm inequality follows from $\chi\le1$.
+\end{proof}
+
+\subsection{Spatial Resources for Robust Covertness}
+Even if the beamformer nulls the estimated channel $\hat{\mathbf h}_0$ perfectly, (C3) still requires $\|\mathbf F_0\mathbf W\|_2\le\sqrt{p_{\rm th}}/\varepsilon_g$, which caps the transmit power unless $\mathbf F_0\mathbf W=\mathbf 0$. Assume that $\mathbf F_0$ has full rank $\min(L_0,N)$, which holds for distinct AoDs and generic antenna positions. Then $\mathbf F_0\mathbf W=\mathbf 0$ requires every column of $\mathbf W$ to lie in the null space of $\mathbf F_0$, whose dimension is $[N-L_0]_+$; since $\hat{\mathbf h}_0$ lies in the row space of $\mathbf F_0$, such a beamformer also nulls $\hat{\mathbf h}_0$. Zero-forcing all $K$ users inside this subspace therefore requires
+\begin{equation}
+    N\ge K+L_0 . \label{eq:dof}
+\end{equation}
+When~(\ref{eq:dof}) holds, (C3) does not limit the transmit power. Otherwise, only $[N-L_0]_+$ data streams can be served at unrestricted power, so the high-SNR slope of the sum rate is limited to $\min(K,[N-L_0]_+)$ and the sum rate saturates when $N\le L_0$. For example, with $L_0=4$ warden paths, an array of $N=4$ antennas has no null space, so the radiated power is always capped by (C3). With $K=4$ users, $N=8$ antennas leave exactly $K$ null-space dimensions, whereas $N=6$ leave only two, and the covertness constraint becomes active at high power.
+
+\section{Problem Formulation}\label{sec:prob}
+In every slot $t$, the design must satisfy
+\begin{align}
+    \text{(C1)}&\ \ \|\mathbf W^t\|_F^2\le p_{\max},\\
+    \text{(C2)}&\ \ \mathbf t_n^t\in\mathcal M,\quad \|\mathbf t_n^t-\mathbf t_{n'}^t\|\ge d_{\min}\ (n\ne n'),\quad \|\mathbf d_n^t\|\le\Delta_{\max},\\
+    \text{(C3)}&\ \ \|\mathbf W^{tH}\hat{\mathbf h}_0(\mathbf T^t)\|+\varepsilon_g\|\mathbf F_0(\mathbf T^t)\mathbf W^t\|_2\le\sqrt{p_{\rm th}},
+\end{align}
+where (C3) guarantees $\xi^*\ge1-\epsilon_c$ in every slot by Proposition~\ref{prop:robust}. The AP aims to maximize the average sum covert rate over an episode of $N_s$ slots:
+\begin{equation}
+    \textbf{(P1)}\quad\max_{\pi}\ \ \mathbb E_\pi\left[\frac{1}{N_s}\sum_{t=1}^{N_s}R_{\rm sum}^t\right]\quad\text{s.t. (C1)--(C3)},
+\end{equation}
+where the policy $\pi$ maps the information available at the AP to the antenna positions and the beamformer. Problem (P1) is non-convex in the antenna positions, couples consecutive slots through the displacement limit and the motion overhead, and is further complicated by CSI uncertainty. A one-shot solver such as BSUM~\cite{mao25,shi11} would have to be rerun in full for every channel realization, which motivates the optimization-driven DRL approach developed next.
+
+\section{Proposed Learning Framework}\label{sec:fw}
+\subsection{Model-Based Optimizer: WMMSE Beamforming and PGA Position Target}\label{sec:bf}
+\emph{WMMSE beamforming with leakage penalty.} For given antenna positions, the beamformer is designed via the WMMSE equivalence~\cite{shi11}, as in~\cite{mao25}. Since the AP knows only $\hat{\mathbf h}_k$ and $\boldsymbol\Sigma_{e,k}$, we average the MSE over the user CSI error, which amounts to replacing $\mathbf h_k\mathbf h_k^H$ with $\mathbf A_k=\hat{\mathbf h}_k\hat{\mathbf h}_k^{H}+\boldsymbol\Sigma_{e,k}$. We also define the leakage matrix $\boldsymbol\Gamma_0=\hat{\mathbf h}_0\hat{\mathbf h}_0^{H}+\varepsilon_g^2\mathbf F_0^{H}\mathbf F_0$. For a fixed $\mathbf W$, the receive coefficients, MSEs and weights are
+\begin{equation}
+u_k=\frac{\hat{\mathbf h}_k^{H}\mathbf w_k}{\sum_{i=1}^{K}\mathbf w_i^{H}\mathbf A_k\mathbf w_i+\sigma^2},\qquad
+e_k=1-u_k^{*}\hat{\mathbf h}_k^{H}\mathbf w_k,\qquad q_k=e_k^{-1},
+\end{equation}
+and the beamformers are then updated as
+\begin{equation}
+\mathbf w_k=\Big(\sum_{j=1}^{K}q_j|u_j|^2\mathbf A_j+\mu_w\boldsymbol\Gamma_0+\omega\mathbf I_N\Big)^{-1}q_ku_k\hat{\mathbf h}_k, \label{eq:wmmse}
+\end{equation}
+where $\omega\ge0$ is the smallest value for which $\|\mathbf W\|_F^2\le p_{\max}$, found by bisection. The term $\mu_w\boldsymbol\Gamma_0$ penalizes the leakage: $\mathbf W^H\hat{\mathbf h}_0\hat{\mathbf h}_0^H\mathbf W$ accounts for the nominal leakage, and the second part bounds the error contribution in (C3) through $\varepsilon_g^2\|\mathbf F_0\mathbf W\|_2^2\le\varepsilon_g^2\operatorname{tr}(\mathbf W^{H}\mathbf F_0^{H}\mathbf F_0\mathbf W)$. The leakage weight is set by the agent on a logarithmic scale around a reference value that balances the desired-signal and leakage energies,
+\begin{equation}
+    \mu_w=\mu_{\rm ref}\,10^{3a_\mu},\qquad \mu_{\rm ref}=\frac{\sum_{k=1}^K\|\hat{\mathbf h}_k\|^2}{\operatorname{tr}(\boldsymbol\Gamma_0)},
+    \label{eq:mu}
+\end{equation}
+where $a_\mu\in[-1,1]$ is part of the action defined in Section~\ref{sec:mdp}. The iteration~(\ref{eq:wmmse}) is run for $I_{\rm W}$ iterations, starting from the MMSE precoder
+\begin{equation}
+    \mathbf W_{\rm M}=\sqrt{p_{\max}}\,\frac{\mathbf B^{-1}\hat{\mathbf H}}{\|\mathbf B^{-1}\hat{\mathbf H}\|_F},\qquad
+    \mathbf B=\sum_{k=1}^K\mathbf A_k+\mu_w\boldsymbol\Gamma_0+\frac{K\sigma^2}{p_{\max}}\mathbf I_N,
+    \label{eq:mmse}
+\end{equation}
+% CHECK against the code: exact form of the MMSE precoder (regularization and normalization).
+with $\hat{\mathbf H}=[\hat{\mathbf h}_1,\dots,\hat{\mathbf h}_K]$.
+
+In~\cite{mao25}, the covertness constraint is handled inside the beamforming subproblem by the PDA. Here, it is handled by the penalty $\mu_w\boldsymbol\Gamma_0$ and, to guarantee feasibility, by the rescaling of Corollary~\ref{cor:rescale}: the output beamformer is $\mathbf W=\chi\mathbf W_0$, where $\mathbf W_0$ is the WMMSE solution. Since $\chi\le1$, (C1) is preserved and (C3) holds. The per-user powers follow from the WMMSE iteration, so the agent does not need to allocate them. Note that the WMMSE output is a high-quality heuristic rather than an optimal solution of (P1); feasibility is ensured by the rescaling alone.
+
+\emph{PGA position target.} To update the antenna positions, the AP uses a differentiable surrogate of the sum rate computed only from the estimated channels,
+\begin{equation}
+    \hat R(\mathbf T)=\sum_{k=1}^{K}\log_2\!\big(1+\hat\gamma_k(\mathbf T)\big),
+    \label{eq:rhat}
+\end{equation}
+where $\hat\gamma_k(\mathbf T)$ is evaluated with $\hat{\mathbf h}_k(\mathbf T)$ and the MMSE precoder~(\ref{eq:mmse}) with $\mu_w=\mu_{\rm ref}$, rescaled by~(\ref{eq:chi}) with $p=p_{\rm th}$. All operations are differentiable almost everywhere in $\mathbf T$, so $\nabla_{\mathbf T}\hat R$ is obtained by automatic differentiation. Starting from $\mathbf T^{t-1}$, $G$ PGA steps are taken with the gradient normalized per antenna,
+\begin{equation}
+    \mathbf t_n\leftarrow\Pi_n\!\left(\mathbf t_n+s_{\rm PGA}\,\frac{\mathbf v_n}{\|\mathbf v_n\|}\right),\qquad
+    \mathbf v_n=\nabla_{\mathbf t_n}\hat R(\mathbf T),
+    \label{eq:pga}
+\end{equation}
+where $s_{\rm PGA}$ is the step size and $\Pi_n$ successively projects onto $\mathcal M$ and onto the disc $\|\mathbf t_n-\mathbf t_n^{t-1}\|\le\Delta_{\max}$. The resulting positions form the PGA target $\mathbf T^{\rm PGA}$. The minimum spacing is not imposed on the target; it is restored by the repair step described below.
+
+\subsection{Constrained MDP}\label{sec:mdp}
+We model the control task as a CMDP with one step per slot. The antenna positions evolve according to the agent's actions, whereas the channel gains change exogenously at block boundaries. Following the optimization-driven DRL paradigm~\cite{lin20}, the policy controls a model-based optimizer instead of producing positions and beamformers directly. In every slot, a fixed (non-learned) inner loop operating on the estimated channels computes $\mathbf T^{\rm PGA}$, the WMMSE beamformer, the rescaling factor $\chi$, and the position repair. The outer Lagrangian PPO policy determines how far each antenna moves toward its PGA target, adds a small residual correction in the spirit of residual reinforcement learning~\cite{silver18,johannink19}, and selects the leakage weight $\mu_w$ and a safety margin. Because the channel is constant within a block, the antennas need not move in every slot: each move trades the motion overhead in $\eta_{\rm mov}$ against the expected rate gain, and the policy can balance the two over time. We choose $\Delta_{\max}\ll A$; otherwise, any configuration would be reachable within one slot and the problem would reduce to a sequence of independent one-step decisions. During training, $p_{\max}$ is drawn at random for each episode and included in the observation, so that a single policy covers the whole power range.
+
+\emph{State.} Since the effective channels depend on the positions that the agent is about to change, the state describes the channel \emph{parameters} rather than only the channels at the current positions. It comprises (i) the current antenna positions; (ii) for the warden and every user, the path directions, estimated path gains, large-scale gains, and estimated channels at the current positions; (iii) the estimated SINRs $\hat\gamma_k$ of the previous slot, the age of the current block, and $p_{\max}$; and (iv) the outputs of the model-based optimizer, namely the gradient $\nabla_{\mathbf T}\hat R$, the displacement toward $\mathbf T^{\rm PGA}$, and the rate gain $\Delta\hat R=\hat R(\mathbf T^{\rm PGA})-\hat R(\mathbf T^{t-1})$ predicted for the target. Neither the true channels nor the realized leakage power is exposed to the policy.
+
+\emph{Action and transition.} The action $\mathbf a_t=[\mathbf b,\mathbf a_{\rm res},a_\mu,a_m]$, with $\mathbf b\in[-1,1]^{N}$, $\mathbf a_{\rm res}\in[-1,1]^{2N}$ and $a_\mu,a_m\in[-1,1]$, has $3N+2$ continuous dimensions. It is mapped to the controls by
+\begin{align}
+    \tilde{\mathbf d}_n^t&=\zeta_n\big(\mathbf t_n^{\rm PGA}-\mathbf t_n^{t-1}\big)+c_{\rm res}\Delta_{\max}\,\mathbf a_{{\rm res},n},\qquad
+    \zeta_n=\tfrac{1}{2}(1+b_n),\label{eq:act}\\
+    p_{\rm th}^{\rm eff}&=p_{\rm th}\,10^{-m_{\rm dB}/10},\qquad
+    m_{\rm dB}=\tfrac{1}{2}m_{\max}(1+a_m),\nonumber
+\end{align}
+while $a_\mu$ sets $\mu_w$ via~(\ref{eq:mu}). The step fraction $\zeta_n\in[0,1]$ determines how far antenna $n$ moves toward its target, from $\zeta_n=0$ (no motion) to $\zeta_n=1$ (the full step), and the residual term, bounded by $c_{\rm res}\Delta_{\max}$ per coordinate, corrects the direction, e.g., to avoid collisions. Displacements with $\|\tilde{\mathbf d}_n^t\|<\delta_{\rm dz}\Delta_{\max}$ are set to zero, so that the motion overhead is not incurred for negligible rate changes. The rescaling factor $\chi$ in~(\ref{eq:chi}) is computed with $p=p_{\rm th}^{\rm eff}\le p_{\rm th}$; the margin can therefore only tighten the threshold, and Proposition~\ref{prop:robust} remains valid. Each displacement is then shortened if necessary to satisfy $\|\tilde{\mathbf d}_n^t\|\le\Delta_{\max}$, and the new positions are $\mathbf t_n^t=\Pi_{\mathcal M}(\mathbf t_n^{t-1}+\tilde{\mathbf d}_n^t)$. Violations of the minimum spacing are repaired by pushing pairs of antennas that are too close apart, for at most $I_{\rm rep}$ rounds. Antennas that still violate the spacing return to their previous positions, and the agent is charged a penalty $\rho_{\rm rep}\bar\varrho_{\rm rep}^t$, where $\bar\varrho_{\rm rep}^t$ is the fraction of reverted antennas.
+
+\emph{Reward and cost.} Both are evaluated with the true channels in the simulator:
+\begin{equation}
+    r_t=R_{\rm sum}^t-\rho_{\rm rep}\bar\varrho_{\rm rep}^t,\qquad
+    c_t=\frac{[P_w^{t,{\rm true}}-p_{\rm th}]_+}{p_{\rm th}} .
+\end{equation}
+Whenever the warden error lies in the set~(\ref{eq:werr}), $c_t=0$ by Proposition~\ref{prop:robust}. With a dual variable $\Lambda\ge0$, the Lagrangian and the dual update are
+\begin{equation}
+    \mathcal L(\pi,\Lambda)=J_r(\pi)-\Lambda\,(J_c(\pi)-d_c),\qquad
+    \Lambda\leftarrow[\Lambda+\alpha_\Lambda(\hat J_c-d_c)]_+ ,
+\end{equation}
+where $J_r$ and $J_c$ are the expected discounted reward and cost, $\hat J_c$ is the average cost per step in the latest batch of rollouts, $d_c$ is a small tolerance, and $\alpha_\Lambda$ is the dual step size. The discounted return serves as a surrogate for the average objective of (P1). Under the bounded-error model, $\Lambda$ remains at zero and the agent simply maximizes the sum rate subject to the guarantee. The formulation also accommodates cases outside the guarantee, such as errors in the warden's path angles: covertness violations would then increase $\Lambda$ and push the agent toward a larger margin.
+
+\subsection{Learning Algorithm}
+The agent is trained with Lagrangian PPO~\cite{schulman17}. It uses a stochastic Gaussian actor whose sample is squashed by $\tanh$ to form the action, and two critics $V_r$ and $V_c$ for the reward and cost streams; the returns of $V_r$ are normalized. The advantages of both streams are computed by generalized advantage estimation (GAE)~\cite{schulman15}, combined as $\hat A_t=(\hat A_t^{r}-\Lambda\hat A_t^{c})/(1+\Lambda)$, and normalized over each batch. The actor maximizes the clipped surrogate objective
+\begin{equation}
+    L^{\rm CLIP}=\mathbb E_t\left[\min\left(\varrho_t\hat A_t,\ \operatorname{clip}(\varrho_t,1-\epsilon_p,1+\epsilon_p)\hat A_t\right)\right],\qquad
+    \varrho_t=\frac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{\rm old}}(a_t\mid s_t)},
+\end{equation}
+where the log-probabilities are evaluated on the Gaussian sample before the $\tanh$; since the same sample appears in the numerator and denominator, the Jacobian of the $\tanh$ cancels in $\varrho_t$. The PGA target, the WMMSE iteration, the rescaling, and the position repair are treated as fixed parts of the environment. To speed up training, the actor is initialized near the operating point of the model-based optimizer: the output biases are set so that the initial step fractions are $\zeta_n\approx0.9$, i.e., the antennas initially move almost all the way to the PGA target, and the initial safety margin is about $0.2$~dB. Training then adapts the policy from this starting point.
+
+\section{Simulation Results}\label{sec:eval}
+\subsection{Setup}
+Unless otherwise stated, $N=6$ MAs serve $K=4$ users in the presence of a warden with $L_0=4$ paths. Since $N<K+L_0$, the default array cannot null the warden while zero-forcing all users, so the system operates in the covertness-limited regime; the sweep over $N$ reaches the condition~(\ref{eq:dof}) at $N=8$. The main parameters are listed in Table~\ref{tab:par}.
+
+\begin{table}
+\caption{Simulation parameters.}
+\label{tab:par}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|l|}
+\hline
+\multicolumn{2}{|l|}{\emph{System and channel}}\\
+\hline
+$N$, $K$, $L_k$ & $6$, $4$, $4$\\
+Carrier wavelength $\lambda$ & $0.1$~m \\
+$A$, $\Delta_{\max}$, $d_{\min}$ & $4\lambda$, $0.25\lambda$, $0.5\lambda$\\
+User distances $d_k$ & $\mathcal U[200,300]$~m\\
+Warden distance $d_0$ & $\mathcal U[300,450]$~m\\
+$\beta_0$, $\alpha_{\rm pl}$, $\kappa_k$ & $6.33\times10^{-5}$, $2.5$, $5$~dB\\
+$\sigma^2$, $\hat\sigma_w^2$ & $-90$~dBm, $-90$~dBm\\
+$\tau$, $\epsilon_c$, $\delta_0$, $\nu^2$ & $1.5$, $0.05$, $0.1$, $0.01$\\
+$T_b$, $N_s$, $\varsigma_m$ & $30$, $150$, $0.3$\\
+\hline
+\multicolumn{2}{|l|}{\emph{Model-based optimizer and action mapping}}\\
+\hline
+$G$, $s_{\rm PGA}$, $I_{\rm W}$ & $10$, $0.05\lambda$, $8$\\
+$c_{\rm res}$, $\delta_{\rm dz}$, $m_{\max}$ & $0.25$, $0.1$, $10$~dB\\
+$I_{\rm rep}$, $\rho_{\rm rep}$ & $5$, $1$\\
+\hline
+\multicolumn{2}{|l|}{\emph{Learning}}\\
+\hline
+Actor/critic networks & MLP $[256,256]$, $\tanh$\\
+Learning rate & $1.5\times10^{-4}$, linear decay\\
+Discount, GAE parameter, clip $\epsilon_p$ & $0.99$, $0.95$, $0.15$\\
+Epochs, minibatches, max.\ grad.\ norm & $10$, $8$, $0.5$\\
+$d_c$, $\alpha_\Lambda$ & $0.01$, $1.0$\\
+Training steps & $150\times128\times150\approx2.9\times10^6$\\
+$p_{\max}$ during training & $\mathcal U[-5,30]$~dBm per episode\\
+\hline
+\end{tabular}
+\end{table}
+
+The proposed framework is compared with: FPA-WMMSE, which uses fixed antennas; PGA-hold, which runs PGA with the MMSE precoder only at the beginning of each block; BSUM-PDA~\cite{mao25} and its fixed-antenna counterpart FPA-PDA; and Hung-PPO and Hung-TD3, which reimplement the designs of~\cite{hung25}. We also report PGA-oracle, which runs PGA with perfect knowledge of all channels, including the warden's. PGA-oracle cannot be implemented under the considered CSI model and serves only as a perfect-CSI reference; it is not an upper bound on the proposed framework. All schemes except Hung-PPO and Hung-TD3 apply the rescaling of Corollary~\ref{cor:rescale} to their beamformers. Performance is measured by the mean effective sum covert rate $\bar R$, where a slot with $P_w^{\rm true}>p_{\rm th}$ contributes zero rate, by the violation rate $\Pr(P_w^{\rm true}>p_{\rm th})$, and by the inference time per slot. All schemes are evaluated over the same $200$ episodes with identical channel realizations. The proposed framework is trained with three random seeds, and its results are reported as mean $\pm$ standard deviation; the other schemes are evaluated once. Inference times are measured on \todo{CPU/GPU model} with a batch size of one.
+
+\subsection{Results}
+\begin{table}
+\caption{Mean sum covert rate $\bar R$ (bit/s/Hz), violation rate, and inference time per slot. PGA-oracle uses perfect CSI. ``Avg.'' denotes the average over $p_{\max}\in\{0,10,20,30\}$~dBm.}
+\label{tab:res}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+Scheme & $30$~dBm & Avg. & Viol.\ (\%) & ms/slot\\
+\hline
+Proposed & $15.91\pm0.05$ & $8.05\pm0.02$ & $0$ & $136.0$\\
+PGA-hold & $15.05$ & $7.67$ & $0$ & $18.1$\\
+FPA-WMMSE & $11.00$ & $5.57$ & $0$ & $44.4$\\
+BSUM-PDA~\cite{mao25} & $5.12$ & $3.26$ & $0$ & $442.9$\\
+FPA-PDA~\cite{mao25} & $4.95$ & $2.97$ & $0$ & $329.0$\\
+Hung-PPO~\cite{hung25} & $\approx0$ & $\approx0$ & $\ge99.8$ & $1.20$\\
+Hung-TD3~\cite{hung25} & $\approx0$ & $\approx0$ & $\ge99.8$ & $1.16$\\
+\hline
+PGA-oracle & $24.84$ & $10.65$ & $0$ & --\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}
+\centering
+\includegraphics[width=0.48\textwidth]{fig_rate_vs_pmax.pdf}\hfill
+\includegraphics[width=0.48\textwidth]{fig_rate_vs_N.pdf}
+\caption{Sum covert rate of the compared schemes: (a) versus the maximum transmit power $p_{\max}$; (b) versus the number of antennas $N$ at $p_{\max}=30$~dBm.}
+\label{fig:res}
+\end{figure}
+
+Table~\ref{tab:res} and Fig.~\ref{fig:res} summarize the results. The proposed framework keeps the true leakage power below $p_{\rm th}$ in every slot and at every $p_{\max}$, and the dual variable remains at $\Lambda=0$ at the end of training, in agreement with Proposition~\ref{prop:robust}. Averaged over the transmit powers, it achieves $8.05$~bit/s/Hz, about $5\%$ more than PGA-hold and about $45\%$ more than FPA-WMMSE. At $30$~dBm, its sum covert rate is about $3.1$ times that of BSUM-PDA. The low rate of BSUM-PDA stems from its original design: the covertness constraint of~\cite{mao25} is not robust to warden CSI errors, so the beamformer computed from the estimated channel must be scaled down substantially (on average $\chi\approx0.20$) to satisfy (C3). The designs of~\cite{hung25} violate covertness in nearly every slot, since without rescaling their outputs almost never satisfy the constraint under imperfect CSI; this highlights the need for robust rescaling and for treating covertness as an explicit cost.
+
+PGA-oracle reaches $24.84$~bit/s/Hz at $30$~dBm. The gap to the proposed framework at high power quantifies the price of imperfect CSI, mainly the power reduction ($\chi<1$) required to guarantee covertness against warden channel errors, which the oracle does not need. At low power, the proposed framework even outperforms PGA-oracle ($0.93$ versus $0.83$~bit/s/Hz at $0$~dBm), which confirms that PGA-oracle is a reference rather than an upper bound.
+
+The MAs bring a clear benefit. At $30$~dBm, the proposed framework achieves $15.91$~bit/s/Hz, compared with $11.00$~bit/s/Hz for FPA-WMMSE. As shown in Fig.~\ref{fig:res}(b), it attains $7.95$, $15.91$, and $23.31$~bit/s/Hz for $N=4$, $6$, and $8$, respectively, whereas the same framework with fixed antenna positions attains $6.36$, \todo{exact value}, and $16.23$~bit/s/Hz. The gain from antenna movement thus increases with $N$. The largest rate is obtained at $N=8$, where~(\ref{eq:dof}) is satisfied and (C3) no longer limits the transmit power.
+
+Finally, the proposed framework requires $136.0$~ms per slot, about one third of the time of BSUM-PDA ($442.9$~ms). Almost all of this time is spent in the PGA and WMMSE steps, whereas the forward pass of the policy network takes about $1$~ms. PGA-hold is faster ($18.1$~ms) because it runs PGA only at the beginning of each block, at the cost of a lower sum covert rate.
+
+\section{Conclusion}\label{sec:concl}
+This paper has developed a framework for multiuser covert communication with an MA-aided AP, a passive warden, and imperfect CSI. Covertness is enforced by a robust leakage constraint, which provably guarantees the target DEP for every warden channel error within a bounded set and can be met exactly by scalar rescaling of the beamformer. In the proposed optimization-driven DRL framework, a Lagrangian PPO agent steers a model-based optimizer, consisting of PGA for the antenna positions and an expected-MSE WMMSE precoder with a leakage penalty and robust rescaling for the beamformer, by selecting how far each antenna moves toward its PGA target, a residual position correction, the leakage weight, and a safety margin. Simulations show zero covertness violations at all transmit powers and, at $30$~dBm, a sum covert rate about $3.1$ times that of BSUM-PDA at about one third of its computation time. The analysis assumes a warden that knows the leakage power, known warden path directions, static node positions, and block fading; errors in the warden's path angles are not covered by the guarantee. Future work will address robustness to AoD errors with a margin adapted by the agent, reduce the number of PGA evaluations per block, consider user and warden mobility, and compare with off-policy agents such as SAC.
+
+\begin{credits}
+\subsubsection{\ackname} This work was supported by \todo{funding information}.
+
+\subsubsection{\discintname}
+The authors have no competing interests to declare that are relevant to the content of this article.
+\end{credits}
+
+\begin{thebibliography}{99}
+\bibitem{mao25}
+Mao, H., Pi, X., Zhu, L., Xiao, Z., Xia, X.-G., Zhang, R.: Sum rate maximization
+for movable antenna enhanced multiuser covert communications. IEEE Wireless
+Commun. Lett. \textbf{14}(3), 611--615 (2025)
+
+\bibitem{hung25}
+Hung, H.L., Huy, N.H., Luong, N.C., Pham, Q.-V., Niyato, D., Hoa, N.T.:
+Beamforming design for physical security in movable antenna-aided ISAC systems:
+A reinforcement learning approach. IEEE Trans. Veh. Technol. \textbf{74}(11),
+18163--18167 (2025)
+
+\bibitem{bash13}
+Bash, B.A., Goeckel, D., Towsley, D.: Limits of reliable communication with low
+probability of detection on AWGN channels. IEEE J. Sel. Areas Commun.
+\textbf{31}(9), 1921--1930 (2013)
+
+\bibitem{zhu24mag}
+Zhu, L., Ma, W., Zhang, R.: Movable antennas for wireless communication:
+Opportunities and challenges. IEEE Commun. Mag. \textbf{62}(6), 114--120 (2024)
+
+\bibitem{zhu24model}
+Zhu, L., Ma, W., Zhang, R.: Modeling and performance analysis for movable
+antenna enabled wireless communications. IEEE Trans. Wireless Commun.
+\textbf{23}(6), 6234--6250 (2024)
+
+\bibitem{zhou19}
+Zhou, X., Yan, S., Hu, J., Sun, J., Li, J., Shu, F.: Joint optimization of a UAV's
+trajectory and transmit power for covert communications. IEEE Trans. Signal
+Process. \textbf{67}(16), 4276--4290 (2019)
+
+\bibitem{chaman18}
+Chaman, A., et al.: Ghostbuster: Detecting the presence of hidden eavesdroppers.
+In: Proc. 24th Annu. Int. Conf. Mobile Comput. Netw. (MobiCom), pp. 337--351
+(2018)
+
+\bibitem{hu24spl}
+Hu, G., et al.: Secure wireless communication via movable-antenna array. IEEE
+Signal Process. Lett. \textbf{31}, 516--520 (2024)
+
+\bibitem{hu24tmc}
+Hu, G., et al.: Movable antennas-assisted secure transmission without
+eavesdroppers' instantaneous CSI. IEEE Trans. Mobile Comput. \textbf{23}(12),
+14263--14279 (2024)
+
+\bibitem{cheng24icassp}
+Cheng, Z., et al.: Enabling secure wireless communications via movable
+antennas. In: Proc. IEEE ICASSP, pp. 9186--9190 (2024)
+
+\bibitem{tang25}
+Tang, J., Pan, C., Zhang, Y., Ren, H., Wang, K.: Secure MIMO communication
+relying on movable antennas. IEEE Trans. Commun. \textbf{73}(4), 2159--2175
+(2025)
+
+\bibitem{cheng24fda}
+Cheng, Z., et al.: Movable frequency diverse array-assisted covert communication
+with multiple wardens. arXiv:2407.20280 (2024)
+
+\bibitem{wang24fas}
+Wang, C., et al.: Fluid antenna system liberating multiuser MIMO for ISAC via
+deep reinforcement learning. IEEE Trans. Wireless Commun. \textbf{23}(9),
+10879--10894 (2024)
+
+\bibitem{weng24}
+Weng, C., Chen, Y., Zhu, L., Wang, Y.: Learning-based joint beamforming and
+antenna movement design for movable antenna systems. IEEE Wireless Commun.
+Lett. \textbf{13}(8), 2120--2124 (2024)
+
+\bibitem{shi11}
+Shi, Q., Razaviyayn, M., Luo, Z.-Q., He, C.: An iteratively weighted MMSE
+approach to distributed sum-utility maximization for a MIMO interfering
+broadcast channel. IEEE Trans. Signal Process. \textbf{59}(9), 4331--4340 (2011)
+
+\bibitem{schulman15}
+Schulman, J., Moritz, P., Levine, S., Jordan, M., Abbeel, P.: High-dimensional
+continuous control using generalized advantage estimation. arXiv:1506.02438 (2015)
+
+\bibitem{schulman17}
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., Klimov, O.: Proximal policy
+optimization algorithms. arXiv:1707.06347 (2017)
+
+% TODO: read the originals of the three entries below before submission.
+\bibitem{lin20}
+Lin, J., Zou, Y., Dong, X., Gong, S., Hoang, D.T., Niyato, D.: Deep reinforcement
+learning for robust beamforming in IRS-assisted wireless communications. In: Proc.
+IEEE GLOBECOM (2020). doi:10.1109/GLOBECOM42002.2020.9322372
+
+\bibitem{silver18}
+Silver, T., Allen, K., Tenenbaum, J., Kaelbling, L.: Residual policy learning.
+arXiv:1812.06298 (2018)
+
+\bibitem{johannink19}
+Johannink, T., Bahl, S., Nair, A., Luo, J., Kumar, A., Loskyll, M., Ojea, J.A.,
+Solowjow, E., Levine, S.: Residual reinforcement learning for robot control. In:
+Proc. IEEE ICRA, pp. 6023--6029 (2019)
+\end{thebibliography}
+\end{document}

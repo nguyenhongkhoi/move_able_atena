@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# snapshot zip cu: da nam trong lich su git (tag code_v1..code_v11)
+*.zip
+code_v*/
+# ket qua: nam o nhanh `results`
+results/
+results_*/

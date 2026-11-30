@@ -1,0 +1,161 @@
+GHI CHÚ Ý TƯỞNG — RL điều khiển PGA (code v4, 2026-11-07)
+==========================================================================================
+Dùng khi viết lại Sec. 5.2 (State/Action), Eq. (28)–(29), Sec. 6.2 (ablation) của bài.
+Chi tiết kỹ thuật: idea_structure_RL_model/DEVIATIONS.md P11–P13; số liệu: GHI_CHU_KET_QUA.txt.
+
+------------------------------------------------------------------------------------------
+1. TÓM TẮT MỘT CÂU
+------------------------------------------------------------------------------------------
+  PGA trả lời "đi VỀ ĐÂU"; RL trả lời "CÓ đi không, đi BAO XA, beamformer nghiêng về rate hay
+  về che giấu (mu_w), và giữ an toàn BAO NHIÊU (margin)" -> tối đa sum covert rate dài hạn
+  mà không bị warden phát hiện.
+
+------------------------------------------------------------------------------------------
+2. RL ĐIỀU KHIỂN GÌ (action 3N + 2 = 20 chiều với N = 6, mỗi slot)
+------------------------------------------------------------------------------------------
+  beta_n   (N = 6)   mỗi anten đi bao xa về đích PGA: 0 = đứng yên, 1 = đi trọn
+                     đánh đổi: đi xa -> kênh tốt hơn, nhưng mất overhead
+                       eta = 1 - 0.3 * max_n ||Delta_n|| / Delta_max      (Eq. (10))
+                     và dễ va chạm -> repair trả anten về chỗ cũ
+  a_n      (2N = 12) chỉnh nhẹ hướng (±0.25 Delta_max): tránh va chạm, sửa sai lệch của PGA
+                     (PGA dùng kênh ƯỚC LƯỢNG, không phải kênh thật)
+  a_mu     (1)       trọng số leakage mu_w trong WMMSE (Eq. (27)):
+                     mu_w nhỏ -> rate cao nhưng leakage lớn -> chi phải cắt công suất nhiều
+  a_m      (1)       safety margin (dB) của ngưỡng covert (Eq. (29)):
+                     lớn -> an toàn khi CSI sai (mu_a > 0) nhưng mất rate; 0 -> rate tối đa, dễ vi phạm
+
+  Công thức vị trí (v4):
+    Delta_n = beta_n * (t_n^PGA - t_n^{t-1}) + 0.25 * Delta_max * a_n,   beta_n = (1 + b_n)/2 ∈ [0,1]
+    deadzone: ||Delta_n|| < 0.1 Delta_max -> Delta_n = 0 (đứng yên, không tốn overhead)
+    khởi tạo bias b_n = 1.1 -> beta ≈ 0.9 (agent xuất phát gần PGA)
+
+  KHÔNG do RL quyết định — bộ tối ưu dựa trên mô hình ở vòng trong, chạy mỗi slot:
+    (1) PGA:     t^PGA = 10 bước ascent 0.05 lambda trên R_hat (MMSE + chi), gradient chuẩn hóa
+                 từng anten, chiếu ||t - t^{t-1}|| <= Delta_max  (y hệt baseline PGA)
+    (2) WMMSE:   beamformer W với mu_w do RL chọn
+    (3) chi:     rescaling W để leakage robust ước lượng <= p_th · 10^(-m/10)  (Corollary 1)
+    (4) repair:  khoảng cách anten >= d_min
+
+  State (195 chiều) = state bản thảo (164) + gradient R_hat theo vị trí (3N = 18)
+                      + (T^PGA - T)/Delta_max (2N = 12) + sign·log(1 + |R_hat(T^PGA) - R_hat(T)|) (1)
+    -> agent "thấy" nếu đi theo PGA thì được bao nhiêu, để quyết định có nên đi không.
+
+------------------------------------------------------------------------------------------
+3. RL TỐI ƯU GÌ (CMDP, Lagrangian PPO — thuật toán GIỮ NGUYÊN như bản thảo)
+------------------------------------------------------------------------------------------
+  max_pi  E[ sum_{t=1}^{150} gamma^t ( eta_mov^t * sum_k log2(1 + SINR_k^thật) - rho_rep * rep^t ) ]
+  s.t.    E[cost_t] <= d_c,     cost_t = max(0, P_w^thật - p_th) / p_th      (DEP >= 1 - eps)
+  Dual Lambda tự tăng khi vi phạm -> buộc agent chọn margin lớn hơn (Eq. (31)).
+
+------------------------------------------------------------------------------------------
+4. VÌ SAO KHÔNG CHẠY PGA LÀ XONG (lý lẽ cho phản biện)
+------------------------------------------------------------------------------------------
+  PGA THAM LAM TỪNG SLOT: slot nào cũng đi tới chỗ rate ước lượng cao nhất ngay lúc đó. PGA bỏ qua:
+   - overhead di chuyển: cứ có lợi là đi, kể cả khi lợi < phần eta bị mất
+   - thời gian: CSI đổi theo block 30 slot -> nên đi mạnh đầu block rồi đứng yên; PGA-hold chỉ làm
+     bằng luật cứng (5 slot), RL nhìn 150 slot (gamma = 0.99) tự học KHI NÀO nên đi
+   - va chạm: PGA mọi slot bị repair trả về 18–38% anten (rep_frac, diag v4)
+   - sai số CSI (mu_a > 0): PGA dùng margin 0 -> có thể vi phạm covert; RL học margin nhờ Lambda
+     => LẬP LUẬN MẠNH NHẤT cho RL là kịch bản mu_robust.
+
+------------------------------------------------------------------------------------------
+5. SO VỚI BÀI GỐC VÀ BẢN THẢO
+------------------------------------------------------------------------------------------
+                      Vị trí anten                           Beamformer
+  Hung (gốc, RL)      RL xuất thẳng vị trí tuyệt đối         RL xuất thẳng W
+  Mao (gốc, tối ưu)   BSUM-PDA lặp, không RL                 PDA
+  Bản thảo (v1/v2)    RL xuất dịch chuyển Delta              WMMSE + chi; RL chọn mu_w, margin
+  v4 (hiện tại)       PGA tính đích; RL chọn beta + residual WMMSE + chi; RL chọn mu_w, margin
+
+  -> v4 KHÔNG lệch bài gốc hơn bản thảo: bản thảo đã tách khỏi Hung ở beamforming (RL không xuất W);
+     v4 áp đúng triết lý "RL vòng ngoài + tối ưu dựa trên mô hình vòng trong" cho cả vị trí.
+  -> Bằng chứng cần thiết: v2/v3 (RL tự học vị trí, tinh thần Hung) chỉ ≈ FPA-WMMSE
+     => dùng làm ablation "bỏ PGA bên trong thì thất bại".
+
+------------------------------------------------------------------------------------------
+6. BÀI BÁO CÓ Ý TƯỞNG TƯƠNG TỰ (để trích dẫn — KIỂM TRA BẢN GỐC trước khi đưa vào bài)
+------------------------------------------------------------------------------------------
+  Tìm web 2026-11-07. CHƯA thấy bài nào dùng đúng "đích PGA làm hướng + RL chọn bước/khi nào đi"
+  cho movable antenna -> có thể nêu là điểm mới, nhưng nên tìm kỹ thêm trước khi khẳng định.
+
+  (a) Residual RL — RL học phần bù cộng lên một bộ điều khiển có sẵn (ý tưởng gần nhất với E5/E6):
+      - T. Silver, K. Allen, J. Tenenbaum, L. Kaelbling, "Residual Policy Learning", arXiv:1812.06298, 2018.
+        https://arxiv.org/abs/1812.06298
+        RL model-free cải thiện một policy/controller có sẵn (kể cả không khả vi); thắng cả controller
+        ban đầu lẫn RL thuần ở bài toán dài hạn, reward thưa.
+      - T. Johannink et al., "Residual Reinforcement Learning for Robot Control", ICRA 2019, arXiv:1812.03201.
+        https://arxiv.org/abs/1812.03201
+        action = controller thiết kế tay + residual học bằng RL; khởi tạo residual ≈ 0 để policy ban đầu
+        = controller (giống bias beta ≈ 0.9 của mình). (Chi tiết đọc qua trang tổng hợp — cần đọc bản gốc.)
+
+  (b) Optimization-driven DRL trong vô tuyến — một phần action do DRL, phần còn lại do tối ưu mô hình:
+      - Lin et al., "Optimization-driven Deep Reinforcement Learning for Robust Beamforming in
+        IRS-assisted Wireless Communications", arXiv:2005.11885.
+        https://arxiv.org/abs/2005.11885
+        DDPG sinh passive beamforming (IRS), xấp xỉ lồi tối ưu active beamforming; học nhanh hơn và reward
+        cao hơn DDPG thuần. (Cùng tinh thần với WMMSE + chi bên trong agent của mình.)
+      - "Optimization-driven Hierarchical DRL for Hybrid Relaying Communications" (WCNC 2020):
+        DQN chọn chế độ rời rạc, DDPG trong vòng trong + tối ưu mô hình cho tham số liên tục.
+        https://opus.cloud1.lib.uts.edu.au/handle/10453/148046
+
+  (c) Movable / fluid antenna kết hợp RL với tối ưu (để định vị bài trong mảng MA):
+      - "Movable-Antenna Relay Enhanced Multiuser Communications: Reinforcement Learning-Based Antenna
+        Positioning and Power Allocation" — TD3 cho vị trí + công suất, beamforming dạng đóng.
+        https://arxiv.org/html/2610.20142
+      - "DRL-Based Beam Split Alleviation for Movable Antenna-Enabled Near-Field Wideband Communications",
+        Sensors 26(10):3172 — SAC tối ưu đồng thời phase shift và vị trí anten, so với SGDA (gradient).
+        https://doi.org/10.3390/s26103172
+      - "A Tutorial on Movable Antennas for Wireless Networks", arXiv:2502.17905 — tổng quan: gradient
+        ascent/descent là phương pháp chuẩn cho vị trí; DRL là hướng học máy.
+        https://arxiv.org/pdf/2502.17905
+      - "Deep Learning-Empowered Movable-Antenna Position Optimization with Partial CSI" — DNN + gradient
+        ascent có log-barrier cho vị trí MA (deep learning, KHÔNG phải DRL).
+        https://arxiv.org/pdf/2606.17543
+
+  Cách viết gợi ý trong bài: "Following the residual / optimization-driven DRL paradigm [Silver 2018,
+  Johannink 2019, Lin 2020], the agent does not learn antenna positions from scratch; it modulates a
+  model-based projected-gradient proposal, deciding when and how far to move, together with the
+  leakage weight and the covert safety margin."
+
+------------------------------------------------------------------------------------------
+7. SỐ LIỆU ĐÃ CÓ (TB R_bar 0/10/20/30 dBm, 32 ep; @30 dBm)
+------------------------------------------------------------------------------------------
+  FPA-WMMSE 5.57 | v2 (RL thuần, displacement) 5.48 | v3 (1 bước gradient) 5.96
+  pga_hold 7.08 | 13.81      gs_full (PGA + WMMSE, KHÔNG RL) 7.69 | 15.02
+  v4 it 10 = 7.72 (đang chạy)
+  !! Mốc RL phải thắng rõ là gs_full 7.69 — đưa gs_full vào bài làm ablation "không RL".
+
+------------------------------------------------------------------------------------------
+8. VIỆC CẦN LÀM CHO BÀI
+------------------------------------------------------------------------------------------
+  - Viết lại Sec. 5.2: Action (Eq. (29) mới), State (Eq. (28) + gradient + đích PGA).
+  - Ablation: (i) v2/v3 — bỏ PGA bên trong; (ii) gs_full — bỏ RL (beta = 1, margin 0, mu_w = mu_ref);
+    (iii) abl_no_rescale, abl_no_margin, abl_mmse (đã có sẵn trong code).
+  - Nhấn mạnh kịch bản mu_robust: PGA/gs_full vi phạm covert, LagPPO giữ được nhờ margin + Lambda.
+  - Thời gian suy luận: v4 ≈ PGA (ascent 10 bước/slot) — báo cáo trung thực trong hình thời gian.
+
+------------------------------------------------------------------------------------------
+9. CÁCH TRÌNH BÀY PGA-ORACLE (tác giả chốt 2026-11-07: GIỮ, không bỏ)
+------------------------------------------------------------------------------------------
+  Với các baseline khả thi hiện có (FPA-WMMSE, PGA, PGA-hold, BSUM-PDA, Hung-PPO, Hung-TD3), agent E8
+  thắng tất cả, chỉ thua PGA-oracle ở công suất cao. Số PGA/FPA đang chờ chạy lại bằng code v4 để xác nhận.
+  - Gọi là "perfect-CSI benchmark", KHÔNG gọi là "upper bound".
+  - Không khả thi: dùng kênh thật (rho, g, kể cả kênh warden), eps_g = 0, nên không phải đối thủ.
+  - Khoảng cách ở 30 dBm (E8 15.87 so với oracle 24.87) = giá của CSI không hoàn hảo:
+    chi 0.75 so với 1.0 (oracle không cần biên an toàn) + beamformer trên kênh ước lượng.
+  - Ở 0/10 dBm agent THẮNG oracle (0.94 so với 0.82; 4.23 so với 4.15): oracle là PGA tham lam
+    từng slot, bỏ qua overhead eta_mov, còn RL học được khi nào và đi bao xa. Đây là bằng chứng cho vai trò RL.
+  - (tùy chọn) diag lai: vị trí từ PGA-oracle + beamforming/chi trên kênh ước lượng -> tách phần
+    "hướng" khỏi phần "CSI của beamformer".
+
+  Đoạn văn gợi ý (Sec. 6):
+  "The PGA-oracle benchmark assumes perfect knowledge of all channels, including the warden's, and is
+  therefore not implementable under the considered imperfect-CSI model; it is included only to quantify
+  the cost of CSI imperfection. At high transmit power, the gap between the proposed scheme and PGA-oracle
+  stems mainly from the robust power rescaling (chi < 1) required to guarantee covertness under CSI errors,
+  which the oracle does not need. Notably, at low transmit power the proposed agent outperforms PGA-oracle,
+  since the latter greedily repositions antennas in every slot and ignores the movement overhead, whereas
+  the agent learns when and how far to move."
+
+  Lưu ý phản biện: (1) phần hơn gs_full chỉ ~+2.6% -> cần 3 seed + error bar;
+  (2) BSUM-PDA thấp bất thường -> diag trước khi đưa vào bài.

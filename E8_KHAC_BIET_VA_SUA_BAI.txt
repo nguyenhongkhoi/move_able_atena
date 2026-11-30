@@ -1,0 +1,259 @@
+E8 — KHÁC BIỆT THIẾT KẾ VÀ DANH SÁCH SỬA BÀI ĐANG VIẾT
+==========================================================================================
+Viết 2026-11-08. Phạm vi: bài này CHỈ kịch bản default (mu_a = 0), agent E8.
+Nguồn: code thật (code/Rl_code, default.yaml + network.margin_head.enabled=false), DEVIATIONS.md P1–P15,
+GHI_CHU_KET_QUA.txt, GHI_CHU_Y_TUONG_RL_PGA.txt. Bài đang viết = "MA-Assisted Multiuser Covert
+Communications with Imperfect CSI: A DRL Approach" (bản thảo 12/14 trang).
+Ký hiệu: [Bản thảo, Sec. X] = nội dung hiện có trong bài; [Code] = cài đặt thật của E8.
+
+==========================================================================================
+PHẦN A. E8 LÀ GÌ (MỘT ĐOẠN)
+==========================================================================================
+Mỗi slot, vòng trong (KHÔNG học) chạy bộ tối ưu dựa trên mô hình trên kênh ƯỚC LƯỢNG:
+  (1) PGA tính đích vị trí T^PGA, (2) WMMSE tính beamformer, (3) chi rescaling robust, (4) repair.
+Vòng ngoài là Lagrangian PPO quyết định: mỗi anten đi bao xa về đích PGA (beta_n), chỉnh nhẹ hướng
+(residual), trọng số leakage mu_w của WMMSE, và safety margin m.
+Cách gọi trong bài: "optimization-driven DRL" (RL điều khiển bộ tối ưu dựa trên mô hình).
+PGA là MỘT PHẦN của agent và phải được mô tả thẳng trong Sec. 5.2.
+
+==========================================================================================
+PHẦN B. KHÁC BIỆT SO VỚI CÁC BẢN KHÁC
+==========================================================================================
+B1. So với thiết kế trong BẢN THẢO (v1: LagPPO + WMMSE, RL tự xuất dịch chuyển)
+------------------------------------------------------------------------------------------
+  Thành phần          | Bản thảo (v1)                          | E8 (code thật)
+  --------------------+----------------------------------------+------------------------------------------
+  Vị trí anten        | RL xuất dịch chuyển:                   | PGA tính đích T^PGA mỗi slot; RL chọn
+                      |  d_n = Delta_max/sqrt(2) * a_n         |  Delta_n = beta_n (t_n^PGA - t_n^{t-1})
+                      |                                        |           + c Delta_max a_n,  c = 0.25
+                      |                                        |  beta_n = (1 + b_n)/2 in [0,1]
+  Deadzone            | Không                                  | ||Delta_n|| < 0.1 Delta_max -> đứng yên
+  Kích thước action   | 2N + 2 = 14                            | 3N + 2 = 20 (b_n: N, a_n: 2N, a_mu, a_m)
+  Beamformer          | WMMSE + chi, RL chọn mu_w              | GIỮ NGUYÊN
+  Margin              | RL chọn, m_max = 10 dB                 | GIỮ NGUYÊN
+  State               | 203 chiều                              | 195 chiều (xem PHẦN C3)
+  CQI trong state     | gamma^{t-1}, không nói rõ              | SINR ƯỚC LƯỢNG hat-gamma^{t-1}
+  Sai số góc          | Trên theta, phi (sin/cos, 4 số/path)   | Trên virtual AoD rho (2 số/path), như Mao
+  Reward / cost       | Eq. (30)–(31)                          | GIỮ NGUYÊN (cost relative, 1 Lambda)
+  Thuật toán          | Lagrangian PPO, 2 critic               | GIỮ NGUYÊN + chuẩn hóa return cho V_r
+  lr                  | 1e-4                                   | 1.5e-4
+  Khởi tạo            | Không nêu                              | log_std -1.0; bias b_n = 1.1 (beta ≈ 0.9);
+                      |                                        |  bias a_m = -2.0 (margin ≈ 0.18 dB)
+  Số vòng train       | Không nêu                              | 150 iteration × 128 env × 150 slot = 2.88M bước
+  Vị trí warden       | d_0 = varsigma_d * mean(d_k), 1.5      | Độc lập user, d_0 ~ U[300, 450] m
+
+  Kết quả: v1 TB4 4.91 (@30 dBm 10.16), thua FPA-WMMSE (5.57 | 11.00) -> RL không tự học được vị trí.
+  E8 TB4 8.05 ± 0.02 (@30 dBm 15.91 ± 0.05). Lý do đổi thiết kế: DEVIATIONS P9, P11, P13.
+
+B2. So với bài gốc HUNG (mô hình RL, TVT 2025)
+------------------------------------------------------------------------------------------
+  Thành phần          | Hung                                   | E8
+  --------------------+----------------------------------------+------------------------------------------
+  Bài toán            | ISAC, secrecy, MA 1D                   | Covert, MA 2D, không radar
+  Action              | RL xuất thẳng W và vị trí tuyệt đối    | RL chọn beta, residual, mu_w, margin;
+                      |                                        |  W do WMMSE, vị trí theo đích PGA
+  Ràng buộc           | Reward = 0 khi vi phạm                 | CMDP: cost riêng + Lagrangian (Lambda)
+  An toàn covert      | Không rescale                          | chi rescaling robust (Cor. 1) + margin
+  Thuật toán          | PPO, 1 critic                          | Lagrangian PPO, 2 critic, value norm
+  Sai số CSI          | Bound theo kênh thật                   | Bound theo ước lượng delta_0 ||g_hat_0||
+  Di chuyển           | Không giới hạn bước                    | Delta_max mỗi slot, overhead eta_mov
+  Hung-PPO/TD3 cài lại làm baseline (đúng thiết kế gốc): R̄ ≈ 0, viol 99.8–100 %.
+
+B3. So với bài gốc MAO (mô hình covert + BSUM-PDA, WCL 2025)
+------------------------------------------------------------------------------------------
+  Thành phần          | Mao                                    | E8
+  --------------------+----------------------------------------+------------------------------------------
+  Vị trí              | BSUM (SCA cận trên, lần lượt từng      | PGA 10 bước (0.05 lambda) + RL điều khiển
+                      |  anten), giải một lần                  |
+  Beamforming         | PDA (penalty dual), ràng buộc covert   | WMMSE có phạt leakage mu_w Gamma_0, sau đó
+                      |  trong bài toán con W                  |  chi rescaling robust
+  Thời gian           | One-shot                               | N_s = 150 slot, block fading T_b = 30
+  CSI                 | Hoàn hảo (trừ Fig. 2c)                 | User: sai số thống kê nu; warden: ball delta_0
+  Ràng buộc covert    | Không robust                           | Robust (16) + chi
+  Cấu hình            | K = 2, N = 4, A = 3 lambda             | K = 4, N = 6, A = 4 lambda
+  !! Mao KHÔNG đề xuất PGA + WMMSE. PGA + WMMSE (gs_full) là cấu hình CỦA MÌNH (xem PHẦN D).
+  BSUM-PDA cài lại làm baseline: @30 dBm 5.12 (E8 15.91, gấp ~3.1 lần) vì chi ≈ 0.20 cắt mạnh
+  (ràng buộc covert của Mao không robust -> thiết kế gốc, không phải lỗi).
+
+==========================================================================================
+PHẦN C. CHI TIẾT KỸ THUẬT E8 (để viết Sec. 5.1–5.3)
+==========================================================================================
+C1. Khung MDP
+  - 1 bước = 1 slot; N_s = 150 slot/episode; block fading T_b = 30 slot (kênh vẽ lại đầu block).
+  - Delta_max = 0.25 lambda mỗi slot; overhead eta_mov = 1 - varsigma_m * max_n ||Delta_n|| / Delta_max,
+    varsigma_m = 0.3 (Eq. (10)).
+  - p_max ~ U[-5, 30] dBm mỗi episode khi train, có trong state -> 1 policy cho cả dải công suất.
+  - Vị trí đầu episode: episode đầu = mảng FPA; các episode sau tiếp tục từ vị trí cuối (P3).
+
+C2. Vòng trong (không học), chạy mỗi slot trên kênh ƯỚC LƯỢNG
+  (a) Tốc độ ước lượng R_hat(T): MMSE precoder với mu_ref = tr(H H^H)/tr(Gamma_0), rescale chi với
+      p_th, sum_k log2(1 + SINR_hat_k). Khả vi theo T (autograd).
+  (b) Đích PGA: xuất phát T^{t-1}, G = 10 bước: t_n <- t_n + 0.05 lambda * g_n/||g_n|| (gradient
+      chuẩn hóa TỪNG anten), chiếu vào vùng M và ||t_n - t_n^{t-1}|| <= Delta_max -> T^PGA.
+      Cùng thủ tục với baseline PGA.
+  (c) WMMSE: 8 vòng lặp, trọng số leakage mu_w = mu_ref * 10^{3 a_mu} (a_mu in [-1,1]) (Eq. (27)).
+  (d) chi rescaling: leakage robust <= p_th^eff = p_th * 10^{-m/10} (Eq. (17), Cor. 1).
+  (e) Repair: chiếu vùng M, cắt bước về Delta_max, I_rep = 5 vòng đẩy cặp gần hơn d_min = 0.5 lambda;
+      còn vi phạm thì trả anten về vị trí cũ, phạt rho_rep * rep (rho_rep = 1).
+
+C3. State: 195 chiều (N = 6, K = 4, L = 4)
+  Thành phần                                         | Số chiều | Nguồn
+  ---------------------------------------------------+----------+---------------------------------
+  T^{t-1}/A                                          | 2N = 12  | bản thảo
+  virtual AoD ước lượng rho_hat (user + warden)      | 40       | P6 (thay sin/cos góc)
+  g_hat chuẩn hóa (Re, Im), user + warden            | 40       | bản thảo
+  h_hat(T^{t-1}) chuẩn hóa (Re, Im)                  | 60       | bản thảo
+  log beta (path loss)                               | 5        | bản thảo
+  SINR ước lượng hat-gamma^{t-1} (dB)                | 4        | P2
+  block age, p_max chuẩn hóa, mu_a chuẩn hóa         | 3        | bản thảo + P6
+  -> cộng                                            | 164      |
+  grad_T R_hat: hướng đơn vị (2N) + log(1+||.||) (N) | 18       | P9
+  (T^PGA - T^{t-1})/Delta_max                        | 12       | P13
+  sign * log(1 + |R_hat(T^PGA) - R_hat(T^{t-1})|)    | 1        | P13
+  -> TỔNG                                            | 195      |
+  Kênh thật và leakage thật KHÔNG có trong state.
+
+C4. Action: 20 chiều, tanh -> [-1, 1]
+  b_n (N)   -> beta_n = (1 + b_n)/2: 0 = đứng yên, 1 = đi trọn về đích PGA
+  a_n (2N)  -> residual c Delta_max a_n, c = 0.25: sửa hướng, tránh va chạm
+  a_mu (1)  -> mu_w (Eq. (27))
+  a_m (1)   -> m = 0.5 m_max (1 + a_m), m_max = 10 dB (Eq. (29))
+  Delta_n = beta_n (t_n^PGA - t_n^{t-1}) + c Delta_max a_n; deadzone 0.1 Delta_max.
+
+C5. Reward / cost (GIỮ NGUYÊN bản thảo)
+  r_t = eta_mov * sum_k log2(1 + SINR_k^thật) - rho_rep * rep_t
+  c_t = max(0, P_w^thật - p_th) / p_th  (cost relative, 1 Lambda; Eq. (30)–(31))
+  Kết quả: Lambda cuối = 0, viol = 0 ở mọi p_max (đúng Prop. 1 khi mu_a = 0).
+
+C6. Huấn luyện (Sec. 5.3, Table 1)
+  Lagrangian PPO, Gaussian actor + tanh, 2 critic; gamma 0.99, GAE 0.95, clip 0.15, 10 epoch,
+  8 minibatch, max_grad_norm 0.5, entropy 0, lr 1.5e-4 giảm tuyến tính về 10 %, value norm cho V_r,
+  128 env song song, 150 iteration (2.88M bước). Actor và critic: MLP [256, 256], tanh, khởi tạo
+  orthogonal; chuẩn hóa obs và advantage; Adam eps 1e-5; value_coef 0.5. KHÔNG có nhánh margin riêng
+  (network.margin_head.enabled = false — F4/v8 chỉ dành cho bài sau). Log-prob tính trên mẫu Gaussian trước tanh;
+  PGA, repair, WMMSE, chi là thành phần cố định của môi trường.
+
+C7. Kết quả chính (200 episode, R̄ bit/s/Hz, viol = 0 trừ Hung)
+  p_max (dBm)         0      10     20     30    | TB4
+  E8 (3 seed)         0.93   4.24   11.12  15.91 | 8.05 ± 0.02
+  PGA-hold            0.81   4.02   10.80  15.05 | 7.67
+  FPA-WMMSE           0.62   3.16   7.51   11.00 | 5.57
+  BSUM-PDA / FPA-PDA  0.90/0.62  2.49/2.10  4.53/4.19  5.12/4.95 | 3.26/2.97
+  Hung-PPO / TD3      ≈ 0 (viol 99.8–100 %)
+  PGA-oracle          0.83   4.15   12.76  24.84 | 10.65
+  Theo N (30 dBm): E8 MA 7.95 / 15.91 / 23.31; Proposed FPA 6.36 / ~11.5 / 16.23 (N = 4 / 6 / 8).
+  Đường hội tụ gần như PHẲNG (khởi tạo beta ≈ 0.9 đã gần PGA); best_model ở it 10–50.
+
+==========================================================================================
+PHẦN D. gs_full (PGA + WMMSE, KHÔNG RL)
+==========================================================================================
+D1. Định nghĩa: ĐÚNG vòng trong của E8, thay policy RL bằng luật cố định:
+      beta_n = 1 (đi trọn về đích PGA mọi slot), residual = 0, mu_w = mu_ref (a_mu = 0),
+      margin = 0 dB. WMMSE + chi + repair + deadzone như E8. Không học, tất định -> 1 seed.
+    Code: code/base_line_code/gs_full/, configs/gs_full.yaml. Khác baseline PGA ở beamformer
+    (PGA dùng MMSE, gs_full dùng WMMSE).
+D2. Nguồn gốc: CỦA MÌNH (ablation "w/o RL", thêm 2026-11-07). KHÔNG phải phương pháp của Mao hay Hung.
+D3. Số liệu thật (200 episode)
+  p_max (dBm)      0      5      10     15     20     25     30    | TB4
+  E8 (3 seed)      0.93   2.10   4.24   7.48   11.12  14.05  15.91 | 8.05
+  gs_full          0.93   2.08   4.26   7.56   11.31  14.21  15.75 | 8.06
+  E8 - gs_full     0 %    +1 %   -0.5 % -1.1 % -1.7 % -1.1 % +1.0 % | -0.1 %
+  Theo N (30 dBm): gs_full 8.01 / 15.75 / 23.21; E8 7.95 / 15.91 / 23.31 (-0.8 / +1.0 / +0.4 %).
+  Biến thể hold_slots = 2 (PGA chỉ ở 2/30 slot đầu block): 0.92 / 2.06 / 4.16 / 7.44 / 11.00 / 13.49
+    (giữ 95–98 % rate, không cần học).
+  Thời gian suy luận (ĐÃ ĐO 2026-11-08, máy rảnh, eval_batch 1, 20 ep @30 dBm, seed 0):
+    E8 136.0 ms/slot ≈ gs_full 135.3 (+0.5 %, nhiễu đo); LagPPO-FPA 44.2 ≈ FPA-WMMSE 44.4;
+    PGA-hold 18.1; BSUM-PDA 442.9 (MA) / PDA 329.0 (FPA); Hung-PPO 1.20, Hung-TD3 1.16.
+    -> E8 cùng độ phức tạp với gs_full (mạng chỉ ~1 ms); nhanh hơn BSUM-PDA 3.3×; chậm hơn PGA-hold 7.5×.
+  Ghi chú cấu trúc (khớp số đo):
+    E8 = gs_full + 1 lần forward mạng -> E8 không thể nhanh hơn gs_full.
+D4. Kết luận trung thực: ở mu_a = 0, E8 ≈ gs_full (±2 %) ở mọi p_max và mọi N. Phần lớn lợi thế của
+    E8 so với baseline bài gốc đến từ vòng trong (PGA + WMMSE + chi), không phải từ phần học.
+D5. Trình bày trong bài (quyết định BAN_GIAO mục 2):
+  - Bảng baseline KHÔNG có gs_full (đã chốt). Giữ số để trả lời reviewer.
+  - Nếu đưa vào: gọi là biến thể của khung đề xuất ("Proposed, fixed parameters" / "w/o RL"),
+    với SỐ THẬT. Câu mẫu: "The learned controller matches the fixed-parameter variant of the
+    proposed framework (within ±2%), with a marginal gain of about 1% at 30 dBm."
+  - KHÔNG viết: "RL improves over PGA–WMMSE", "E8 nhanh hơn PGA + WMMSE", hay nói gs_full là
+    phương pháp của tài liệu trước.
+
+==========================================================================================
+PHẦN E. DANH SÁCH SỬA BÀI ĐANG VIẾT (theo mục)
+==========================================================================================
+Abstract / Sec. 1 (Introduction, Contributions)
+  [ ] Mô tả phương pháp: "Lagrangian PPO điều khiển bộ tối ưu dựa trên mô hình (PGA cho vị trí,
+      WMMSE + robust rescaling cho beamforming)" thay cho "DRL agent học vị trí và beamforming".
+  [ ] Không có câu nào gán phần hơn cho riêng RL. Dùng "the proposed DRL-based framework".
+  [ ] Bỏ mọi tuyên bố về kết quả sai số AoD / warden angle errors (để bài sau).
+  [ ] Kiểm tra: nếu Contributions hứa "outperforms ... including SAC/TD3" -> khớp với baseline mới.
+
+Sec. 2.1 (Mô hình hệ thống, sau Eq. (5)) — P1
+  [ ] d_0 = varsigma_d * mean(d_k), varsigma_d = 1.5  ->  warden độc lập user, d_0 ~ U[300, 450] m.
+  [ ] Các ví dụ d_0/d_k ở Sec. 3.3 vẫn dùng được.
+
+Sec. 2.2 (Sai số CSI) — P6
+  [ ] Sai số góc trên theta, phi "để tái tạo [1]"  ->  sai số trên virtual AoD
+      rho_hat = rho + e, e ~ U[-mu_a, mu_a]^2, cho user và warden, như [Mao, Sec. IV].
+  [ ] Bài này chỉ dùng mu_a = 0 cho kết quả; câu về mu_a > 0 để mức "mô hình hỗ trợ".
+
+Sec. 5.1 (Bộ tối ưu dựa trên mô hình / beamforming)
+  [ ] THÊM đoạn PGA: định nghĩa R_hat(T) (MMSE + chi trên kênh ước lượng), thủ tục đích T^PGA
+      (G = 10, bước 0.05 lambda, gradient chuẩn hóa từng anten, chiếu M và Delta_max).
+  [ ] WMMSE + mu_w (Eq. (27)) + chi (Eq. (17)) giữ nguyên.
+
+Sec. 5.2 (Constrained MDP)
+  [ ] Đoạn mở: đổi "the DRL agent effectively learns to act as an accumulating optimization
+      solver" -> khung optimization-driven DRL: vòng trong PGA + WMMSE + chi, vòng ngoài RL quyết định
+      khi nào / đi bao xa, mu_w, margin. Có thể trích residual RL [Silver 2018; Johannink 2019] và
+      optimization-driven DRL [Lin 2020] — ĐỌC BẢN GỐC trước khi trích (GHI_CHU_Y_TUONG_RL_PGA mục 6).
+  [ ] State, Eq. (28): viết lại theo bảng C3; "203 dimensions" -> 195. CQI -> hat-gamma^{t-1} (P2).
+      Thêm gradient (P9) và đích PGA + mức tăng dự đoán (P13).
+  [ ] Câu vị trí đầu episode (P3).
+  [ ] Action, Eq. (29): theo C4; "2N + 2 = 14" -> "3N + 2 = 20". Bỏ "each coordinate bounded by
+      Delta_max/sqrt(2)"; thay bằng deadzone + chiếu ||Delta_n|| <= Delta_max trong repair.
+  [ ] Câu "A full-action variant ... serves as a comparative ablation": BỎ (chưa chạy abl_full_action),
+      trừ khi quyết định chạy.
+  [ ] Reward/cost Eq. (30)–(31): GIỮ. Làm nhẹ câu "Under warden angle errors ... the agent learns a
+      larger margin" (bài này không có kết quả AoD) -> "the formulation also accommodates ...".
+
+Sec. 5.3 (Learning Algorithm)
+  [ ] Thêm "PGA target computation" vào danh sách thành phần cố định của môi trường (cùng repair,
+      WMMSE, rescaling).
+  [ ] Thêm chuẩn hóa return cho critic V_r (P12).
+  [ ] Khởi tạo: bias beta ≈ 0.9 (agent xuất phát gần PGA), bias margin ≈ 0.18 dB, log-std -1.0.
+
+Table 1 (Tham số)
+  [ ] Geometry: warden d_0 ~ U[300, 450] m (P1).
+  [ ] Learning: lr 1e-4 -> 1.5e-4 (P15); n_iters 150 (2.88M bước); log_std_init -1.0;
+      bias beta 1.1; bias margin -2.0; value norm.
+  [ ] Thêm dòng E8: G = 10, bước 0.05 lambda, c = 0.25, deadzone 0.1 Delta_max.
+  [ ] Sweep: bỏ cột L, A, delta_0, varsigma_d; N in {4, 6, 8}; p_max 0–30 dBm (P5).
+
+Sec. 6.2 (Baselines, Metrics, Cases) — P5, P8
+  [ ] Baseline: FPA-WMMSE, PGA-hold, PGA-oracle (gọi "perfect-CSI benchmark", KHÔNG "upper bound";
+      ở 0/10 dBm E8 cao hơn oracle), BSUM-PDA + FPA-PDA [Mao], Hung-PPO + Hung-TD3 [Hung].
+      Bỏ random walk. Không có gs_full trong bảng baseline (đã chốt).
+  [ ] Câu sweep: "versus p_max and N" (bỏ L, A, delta_0, varsigma_d, mu_a cho bài này).
+  [ ] Metric: R̄ = sum covert rate, slot vi phạm P_w^thật > p_th tính rate = 0 (I1); viol rate;
+      200 episode đánh giá, cùng seed kênh cho mọi thuật toán; agent 3 seed (mean ± std),
+      baseline không học 1 seed.
+  [ ] Câu Ablations (P7): bỏ hoặc chỉ giữ cái đã có số.
+
+Sec. 6.3 / Results (mới)
+  [ ] Bảng I: R̄ ở 0/10/20/30 dBm + Avg. + (N = 4/6/8) + viol (make_table1.py).
+  [ ] Hình (a) R̄ theo p_max, (b) R̄ theo N (plot_mao_figs.py, kiểu Mao Fig. 2a–b).
+  [ ] (Tùy chọn) hình hội tụ: E8 gần phẳng -> "hội tụ nhanh nhờ khởi tạo từ bộ tối ưu dựa trên mô hình".
+  [ ] Giải thích Hung ≈ 0: thiết kế gốc không rescale -> vi phạm covert gần 100 % khi CSI không
+      hoàn hảo -> cần chi + Lagrangian.
+  [ ] Giải thích BSUM-PDA thấp: ràng buộc covert của Mao không robust -> chi ≈ 0.2.
+  [ ] Lợi ích MA so với FPA: E8 15.91 vs Proposed FPA ~11.5 vs FPA-WMMSE 11.00 @30 dBm.
+  [ ] Thời gian suy luận (đã đo, cột ms/slot của Bảng I): E8 ≈ 136 ms/slot, cùng độ phức tạp với
+      PGA + WMMSE cố định; nhanh hơn BSUM-PDA ~3.3× (MA) / PDA ~7.4× (FPA); PGA-hold 18 ms (rẻ hơn,
+      rate thấp hơn ~5 %); Hung ~1.2 ms nhưng R̄ ≈ 0. Nêu cấu hình máy; KHÔNG viết "E8 nhanh hơn PGA + WMMSE".
+
+Sec. 7 (Conclusion) — P8
+  [ ] Bỏ TD3 khỏi "future research" (đã là baseline); có thể giữ SAC.
+  [ ] Future work: robust với sai số AoD (agent margin theo mu_a — bài sau); giảm số lần gọi PGA.
+
+==========================================================================================
+

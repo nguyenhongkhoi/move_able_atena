@@ -1,0 +1,217 @@
+# =====================================================================
+# 05 — Toàn bộ hyperparameter (nguồn cho code/configs/default.yaml)
+# Quy ước comment nguồn:
+#   [Của tôi, ...]  bài Thinh (đang viết)     [Gốc-Mao, ...]  [Gốc-Hung, ...]
+#   [CHƯA RÕ]       không bài nào nêu -> giá trị đề xuất, CẦN XÁC NHẬN
+#   [Đề xuất]       lựa chọn cài đặt (không ảnh hưởng mô hình toán)
+# Đơn vị: độ dài tính theo bước sóng lambda trừ khi ghi "m"; công suất dBm.
+# =====================================================================
+
+system:
+  wavelength_m: 0.1              # lambda = 0.1 m (3 GHz)             [Của tôi, Table 1] = [Gốc-Mao, Sec. IV]
+  N: 6                           # số MA; SWEEP N ∈ {4,6,8} (tác giả chốt) -> agent riêng mỗi N  [Của tôi, Table 1]
+  K: 4                           # số user, CỐ ĐỊNH (tác giả chốt)     [Của tôi, Table 1]
+  L_users: 4                     # số path mỗi user (Rician); SWEEP L_k = L_0 = L ∈ {3,5,...,15} (tác giả chốt, như Hung Fig. 4b)
+  rician_k_dB: 5.0               # kappa_k = 5 dB                     [Của tôi, Table 1]
+  L_warden: 4                    # số path warden (Rayleigh); quét CÙNG L_users
+  region_A: 4.0                  # A = 4 lambda (không sweep)          [Của tôi, Table 1]
+  d_min: 0.5                     # d_min = lambda/2                   [Của tôi, Table 1] = [Gốc-Mao, Sec. IV]
+  delta_max: 0.25                # Delta_max = 0.25 lambda            [Của tôi, Table 1]
+  varsigma_m: 0.3                # tỉ lệ overhead di chuyển           [Của tôi, Table 1, Eq. (10)]
+  d_user_range_m: [200.0, 300.0] # d_k ~ U[200,300] m                 [Của tôi, Sec. 2.1, Table 1]
+  # Warden ĐỘC LẬP với user (tác giả chốt 2026-11-06; bỏ d0 = varsigma_d * d_u của bản thảo)
+  d_warden_range_m: [300.0, 450.0]  # d0 ~ U[...] rút độc lập; min >= max d_k để warden đủ xa  [CHƯA RÕ] giá trị
+  d_warden_fixed_m: null         # (tùy chọn) đặt số (m) để cố định d0; mặc định rút ngẫu nhiên
+  pathloss_exp: 2.5              # alpha_pl                           [Của tôi, Table 1]
+  beta0: auto                    # (lambda/(4 pi))^2                  [Của tôi, Sec. 2.1]
+  noise_dBm: -90.0               # sigma^2 = sigma_w_hat^2 = -90 dBm  [Của tôi, Table 1] = [Gốc-Mao, Sec. IV]
+  warden_noise_nominal_dBm: -90.0
+  tau_noise: 1.5                 # tau (bất định nhiễu)               [Của tôi, Table 1] = [Gốc-Mao, Sec. IV]
+  eps_covert: 0.05               # epsilon_c                          [Của tôi, Table 1] = [Gốc-Mao, Sec. IV]
+  # p_th = sigma_w^2 (tau^(2 eps) - 1)/tau ~= 0.0276 sigma_w^2        [Của tôi, Eq. (13)]
+
+csi:
+  nu: 0.1                        # sai số user                        [Của tôi, Table 1]
+  delta0: 0.1                    # eps_g = delta0 ||g0_hat|| (không sweep) [Của tôi, Table 1]
+  warden_err_mode: ball          # ball | sphere | worst              [Của tôi, Sec. 2.2]
+  angle_err_model: virtual_aod   # sai số trên thành phần rho (virtual AoD), U[-mu, mu]  [Gốc-Mao, Sec. IV] (tác giả chốt)
+  mu_a: 0.0                      # agent mặc định: 0
+  mu_a_train_range: null         # agent robust: [0.0, 0.35] -> rút mỗi episode, mu_a có trong state
+  mu_a_train_values: null        # F3 (P16): mu_robust dùng lưới {0, 0.05, ..., 0.35} (= lưới đánh giá) [Của tôi]
+  angle_err_users: true          # áp cho user khi mu_a > 0           [Gốc-Mao]
+  angle_err_warden: true         # áp cho warden khi mu_a > 0 -> Prop. 1 mất hiệu lực, cost hoạt động
+
+time:
+  N_s: 150                       # slot / episode                     [Của tôi, Table 1]
+  T_b: 30                        # slot / block                       [Của tôi, Table 1]
+  terminal_at_Ns: true           # [CHƯA RÕ] terminal thật (không bootstrap)
+  init_positions: fpa_grid       # episode đầu: mảng cố định (tác giả chốt)
+  keep_positions: true           # episode sau bắt đầu từ vị trí cuối episode trước (tác giả chốt)
+
+power:
+  p_max_train_dBm: [-5.0, 30.0]  # p_max ~ U (dBm) mỗi episode        [Của tôi, Sec. 5.2, Table 1]
+  p_max_eval_dBm: [0, 5, 10, 15, 20, 25, 30]   # [Của tôi, Table 1]; bước 5 dB [Đề xuất]
+
+sweeps:                          # tác giả chốt 2026-11-06; baseline chạy lại ở mọi điểm, K = 4 cố định
+  p_max_dBm: [0, 5, 10, 15, 20, 25, 30]         # S-P: agent mặc định, không train lại   (Hung Fig. 3a, Mao Fig. 2a)
+  N_values: [4, 6, 8]                           # S-N: train lại mỗi N                   (Hung Fig. 4a)
+  L_values: [3, 5, 7, 9, 11, 13, 15]            # S-L: L_k = L_0 = L, train lại mỗi L    (Hung Fig. 4b)
+  mu_a_values: [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35]  # S-mu: 1 agent robust (Mao Fig. 2c)
+  eval_p_max_dBm: 30             # p_max cho S-N, S-L, S-mu
+
+beamforming:
+  wmmse_iters: 8                 #                                    [Của tôi, Table 1]
+  mu_w_log_span: 3.0             # mu_w = mu_ref * 10^(3 a_mu)        [Của tôi, Eq. (27)]
+  margin_max_dB: 10.0            # m_max                              [Của tôi, Table 1]
+  bisection_steps: 40            # [CHƯA RÕ] bisection lambda (25)
+  dtype_eig: float64             # [Đề xuất] ổn định số
+
+action_v4:                       # DEVIATIONS P13 (tác giả duyệt E5+E6+E7, 2026-11-07) -> code: env.*, network.*
+  pos_action: pga_guided         # Δ_n = β_n (t_n^PGA - t_n) + c Δmax a_n; act 3N+2
+  pga_target_iters: 10           # = PGA iters_per_slot
+  pga_target_step: 0.05          # = PGA step_lambda
+  obs_target: true               # state + (T_pga - T)/Δmax (2N) + mức tăng R_hat (1) -> 195
+  pos_beta_bias_init: 1.1        # β ban đầu ≈ 0.9  [Đề xuất]
+  n_iters: 150                   # ppo.n_iters 300 -> 150
+
+action_v3:                       # DEVIATIONS P11 (tác giả duyệt E1+E2, 2026-11-07) -> code: env.*
+  pos_action: grad_guided        # Δ_n = Δmax (β_n ĝ_n + c a_n), β_n ∈ [0,1]; act 3N+2
+  pos_residual_scale: 0.25       # c  [Đề xuất]
+  move_deadzone: 0.1             # ||Δ_n|| < 0.1 Δmax -> đứng yên  [Đề xuất]
+
+repair:
+  I_rep: 5                      # [CHƯA RÕ] số vòng repair tối đa    [Của tôi, Sec. 5.2]
+  rho_rep: 1.0                   # [CHƯA RÕ] hệ số phạt repair        [Của tôi, Eq. (30)]
+  push_each_half: true           # [CHƯA RÕ] mỗi anten dịch 1/2 phần thiếu hụt
+
+cmdp:
+  d_c: 0.01                      # ngưỡng cost                         [Của tôi, Table 1]
+  alpha_lambda: 1.0              # bước dual                           [Của tôi, Table 1]
+  lambda_init: 0.0               # [Đề xuất]
+  Jc_estimator: mean_step_cost   # [CHƯA RÕ] mean_step_cost | discounted
+  cost_type: relative            # F1 (DEVIATIONS P14): relative (bản thảo) | indicator = 1{P_w > p_th}; mu_robust dùng indicator
+  lambda_bins_mu_a: null         # F2 (P14) -> F3 (P16): mu_robust dùng biên [0, .025, .075, ..., .375] -> 1 Lambda / giá trị mu_a
+  lambda_bins_p_max_dBm: null    # F3 (P16): mu_robust dùng [-100, 10, 20, 25, 100] -> lưới 8 × 4 = 32 Lambda [Của tôi]
+
+ppo:
+  gamma_disc: 0.99               #                                    [Của tôi, Table 1]
+  gae_omega: 0.95                #                                    [Của tôi, Table 1]
+  clip_eps: 0.15                 #                                    [Của tôi, Table 1]
+  lr: 3.0e-4                     # 2026-11-07: bản thảo Table 1 = 1e-4 -> học quá chậm (DEVIATIONS P10)
+  lr_final_frac: 0.1             # anneal về 10%                      [Của tôi, Table 1]
+  lr_schedule: linear            # [CHƯA RÕ] linear | cosine
+  n_envs: 128                    #                                    [Của tôi, Sec. 5.3, Table 1]
+  rollout_len: 150               # [CHƯA RÕ] = N_s (1 episode / env / iter) -> batch 19200
+  n_iters: 300                   # [CHƯA RÕ] -> 5.76M bước = 38 400 episode (Hung: ~3000 episode, Fig. 2)
+  n_epochs: 10                   # [CHƯA RÕ]
+  n_minibatches: 8               # [CHƯA RÕ] -> minibatch 2400
+  value_coef: 0.5                # [CHƯA RÕ]
+  entropy_coef: 0.0              # [CHƯA RÕ] bài không có số hạng entropy trong (33)
+  max_grad_norm: 0.5             # [CHƯA RÕ]
+  adam_eps: 1.0e-5               # [Đề xuất]
+  adv_norm: true                 # chuẩn hóa advantage theo batch     [Của tôi, Sec. 5.3]
+  logprob_before_tanh: true      #                                    [Của tôi, Sec. 5.3]
+  obs_norm: true                 # [Đề xuất] running mean/std, clip 10
+  value_norm: true               # v3 phương án E4: chuẩn hóa return cho V_r (DEVIATIONS P12) [Đề xuất]
+  cqi_source: estimated          # CQI trong state = SINR ước lượng (tác giả chốt)
+
+network:                         # TOÀN BỘ [CHƯA RÕ] — không bài nào nêu
+  actor_hidden: [256, 256]
+  critic_hidden: [256, 256]
+  activation: tanh
+  log_std_init: -1.0             # 2026-11-07 (DEVIATIONS P10)
+  margin_bias_init: -1.5         # 2026-11-07: margin ban đầu ~0.5 dB
+                                 # mu_robust F3 (P16): 0.55 -> margin ban đầu ~22.5 dB (xuất phát phía an toàn)
+                                 # F4 (P17, v8): mu_robust quay về -2.0; margin theo mu_a do margin_head
+  margin_head:                   # F4 (P17, v8, mọi kịch bản) [Của tôi]: u_m = b_m + w_m·mu_n + f_m(p_n, mu_n)
+    enabled: true
+    hidden: [32]                 # f_m, đầu ra khởi tạo ~0 (gain 0.01)
+    mu_slope_init: 8.2           # w_m: margin đầu ~0.2/4.8/20/28.6 dB @mu_a 0/.05/.1/.15 (từ diag margin cố định)
+  share_backbone: false
+  ortho_init: true
+
+eval:
+  best_metric: eval_R_bar        # mean effective sum rate (bit/s/Hz) [Của tôi, Sec. 6.2]
+  best_mode: max
+  best_requires_viol_le: 0.01    # [Đề xuất] chỉ nhận "best" nếu tỉ lệ vi phạm <= d_c
+  eval_every_iters: 10           # [Đề xuất]
+  n_eval_ep_during_train: 32     # [Đề xuất] tại p_max ∈ {0,10,20,30} dBm
+  n_eval_ep_final: 200           # [CHƯA RÕ] số episode / điểm kịch bản
+  eval_seed_base: 100000         # [Đề xuất] cùng realization cho mọi thuật toán
+  timing_warmup_ep: 0            # [Đề xuất, v11] số lượt batch khởi động bỏ khỏi số đo (measure_inference.py dùng 1)
+  deterministic: true
+
+seeds:
+  train_seeds: [0, 1, 2]         # "ít nhất 3 seed" [Của tôi, Sec. 6.2]; [CHƯA RÕ] có dùng 5 cho cấu hình mặc định?
+
+runtime:
+  device: auto                   # cuda nếu có, ngược lại cpu (máy chạy khác)  [CLAUDE.md 6.1]
+  dtype: float32
+  smoke_test: {n_envs: 4, n_iters: 2, N_s: 10, n_eval_ep: 2}   # [Đề xuất]
+
+# ---------------------------------------------------------------------
+# Baseline (chi tiết: 06_baselines.md)
+# ---------------------------------------------------------------------
+baselines:
+  fpa:
+    layout: upa_half_lambda      # [CHƯA RÕ] lưới chữ nhật bước lambda/2, đặt ở giữa vùng (cũng là T^0 của episode đầu)
+    a_mu_grid: [-1.0, -0.5, 0.0, 0.5, 1.0]   # [Đề xuất] chọn a_mu tốt nhất trên seed validation
+    margin_dB: 0.0               # [Đề xuất]
+  # Nguyên tắc (tác giả chốt): mỗi họ chỉ giữ bản mạnh nhất -> bỏ random walk, A2C, DDPG, FPA-DRL, MA-ZF, FPA-ZF
+  pga:
+    mode: auto_select            # every_slot | hold | auto_select (chạy cả 2 ở cấu hình mặc định, giữ bản R_bar cao hơn)
+    iters_per_slot: 10           # [CHƯA RÕ]
+    step_lambda: 0.05            # [CHƯA RÕ] bước (theo lambda), gradient chuẩn hóa từng anten
+    objective: est_sum_rate_rescaled  # [CHƯA RÕ] rate ước lượng sau rescale chi; MMSE (26)
+    a_mu: 0.0                    # [Đề xuất] mu_w = mu_ref
+    hold_move_slots_per_block: 5 # [CHƯA RÕ] chế độ hold: số slot đầu block được di chuyển
+  pga_oracle:
+    perfect_csi: true            # [Của tôi, Sec. 6.2 (v)]
+  bsum_pda:                      # [Gốc-Mao, Sec. III–IV]
+    pda_penalty_init: 0.05       # varrho = 0.05      [Gốc-Mao, Sec. IV]
+    pda_kappa: 1.1               # kappa = 1.1        [Gốc-Mao, Sec. IV]
+    tol: 1.0e-3                  # ngưỡng dừng        [Gốc-Mao, Alg. 1–2]
+    S_max: 50                    # [CHƯA RÕ]
+    M_max: 30                    # [CHƯA RÕ]
+    init_W: zf_scaled            # ZF giảm công suất đến khi thỏa covert [Gốc-Mao, Sec. III]
+    init_T: current_positions    # [Đề xuất] khi track: SCA khởi tạo từ vị trí hiện tại;
+                                 # tái tạo Mao (S-Mao): random_feasible như [Gốc-Mao, Sec. III]
+    solver: cvxpy                # thay CVX (MATLAB)  [Đề xuất]
+    run_every: block             # giải T* 1 lần / block trên kênh ước lượng
+    motion: track                # đi dần tới T* với Delta_max / slot, có eta_mov (tác giả chốt: giới hạn tốc độ)
+    W_every_slot: pda            # [Đề xuất] mỗi slot tính lại W bằng PDA (Alg. 1) tại vị trí hiện tại
+    final_rescale_chi: true      # "all followed by exact covert rescaling" [Của tôi, Sec. 6.2]
+  hung_ppo:                      # [Gốc-Hung, Sec. III] cài lại — THEO BÀI GỐC; chỗ bài không nêu dùng 1 bộ khả thi
+    # !!! GHI CHÚ: hyper-param PPO/mạng của Hung KHÔNG có trong bài -> bộ dưới là bộ khả thi,
+    # !!! người dùng có thể train lại với bộ khác (đổi khối `ppo_override`).
+    action: full_W_plus_positions   # {W, x}                    [Gốc-Hung, Eq. (17)]
+    position_action: absolute       # x là vị trí tuyệt đối    [Gốc-Hung, Eq. (17)]; env cắt về Delta_max + repair (ràng buộc chung)
+    W_projection: scale_to_C1       # (bộ khả thi) Hung không nêu cách đưa W về Tr(W^H W) <= P0
+    reward_zero_if_violate: true    # r = R nếu thỏa ràng buộc, ngược lại 0  [Gốc-Hung, Eq. (18)]
+    constraint_check: robust_C3_estimated  # (bộ khả thi) (C3) kiểm bằng thông tin AP có
+    rescale_chi: false              # Hung không có rescaling  [Gốc-Hung]
+    lagrangian: false               # PPO thường, 1 critic      [Gốc-Hung, Eq. (19)–(23)]
+    critic_loss: mse                # Eq. (22) thiếu bình phương -> MSE (xem DEVIATIONS H7)
+    ppo_override: {}                # (bộ khả thi) = khối `ppo` + `network` của agent đề xuất
+  hung_td3:                      # đại diện họ DDPG/TD3 của [Gốc-Hung, Sec. IV]; cùng MDP với hung_ppo
+    # !!! GHI CHÚ: Hung KHÔNG nêu hyper-param TD3 -> bộ khả thi theo mặc định bài TD3 gốc
+    # !!! (Fujimoto et al., 2018) [Đề xuất]; người dùng có thể train lại qua `td3_override`.
+    mdp: same_as_hung_ppo
+    actor_hidden: [256, 256]     # ReLU
+    critic_hidden: [256, 256]    # twin critic Q1, Q2
+    activation: relu
+    lr_actor: 3.0e-4
+    lr_critic: 3.0e-4
+    gamma_disc: 0.99             # = agent đề xuất
+    tau_polyak: 0.005
+    batch_size: 256
+    buffer_size: 1000000
+    expl_noise: 0.1              # Gaussian trên action [-1,1]
+    policy_noise: 0.2            # target policy smoothing
+    noise_clip: 0.5
+    policy_delay: 2
+    n_envs: 128                  # = agent đề xuất
+    total_env_steps: 5760000     # = agent đề xuất (300 iter × 128 × 150)  — cùng số bước (CLAUDE.md 4)
+    warmup_env_steps: 25600      # [CHƯA RÕ] 200 bước vector hóa hành động ngẫu nhiên
+    grad_steps_per_vec_step: 32  # [CHƯA RÕ] UTD = 32/128 = 0.25 -> ~1.44M gradient step
+    td3_override: {}

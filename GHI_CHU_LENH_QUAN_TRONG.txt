@@ -1,0 +1,96 @@
+﻿GHI CHU LENH VA FILE QUAN TRONG — MOVEABLE ATENA
+Cap nhat: 2026-11-10
+
+QUY TAC DUONG DAN
+=================
+- Cac lenh duoi day duoc viet cho checkout theo phien ban, vi du D:\moveable_atena\code_v11.
+- Chay lenh tu thu muc checkout (code_v11/code_v10), tru khi co ghi chu khac.
+- Neu dang o D:\moveable_atena va chua cd vao checkout, them tien to code_v11\ vao duong dan script.
+- Khong chay train/evaluate tren may viet code; xem CLAUDE.md muc 6.1. Viec chay model thuc hien tren may chay.
+
+1. VE DO THI HOI TU GIONG HINH F2_CONVERGENCE_DEFAULT
+=====================================================
+File code:
+  code\Rl_code\common\plot_convergence.py
+
+Lenh co baseline 32-episode de dong nhat giao thuc voi eval_log:
+  cd D:\moveable_atena\code_v10
+  python code\Rl_code\common\plot_convergence.py --results ..\code_v6\results --flat_results results_conv32
+
+Neu dang dung code_v11 va thu muc results_conv32 nam trong code_v10:
+  cd D:\moveable_atena\code_v11
+  python code\Rl_code\common\plot_convergence.py --results ..\code_v6\results --flat_results ..\code_v10\results_conv32
+
+Neu chi can xem nhanh va chap nhan baseline lay tu danh gia cuoi 200 episode:
+  python code\Rl_code\common\plot_convergence.py --results ..\code_v6\results --experiment default
+
+Dau ra:
+  ..\code_v6\results\figures\F2_convergence_default.png
+  ..\code_v6\results\figures\F2_convergence_default.pdf
+  ..\code_v6\results\figures\convergence_default.csv
+
+Ghi chu: Neu khong co --flat_results, chuong trinh co the canh bao lech so episode:
+  eval_log cua model hoc dung 32 episode, con baseline mac dinh co the dung 200 episode.
+  Muon so sanh dung giao thuc thi tao/chon dung results_conv32 roi truyen --flat_results.
+
+Tuy chon:
+  --algos lagppo,hung_ppo,hung_td3,pga_hold,fpa_wmmse,bsum_pda
+  --modes ma,fpa
+  --exclude 20261107_180002
+
+2. VE HINH SWEEP THEO MAO FIG. 2(a)(b)
+======================================
+File code:
+  code\Rl_code\common\plot_mao_figs.py
+
+Lenh tu checkout code_v11, lay so lieu trong code_v6:
+  cd D:\moveable_atena\code_v11
+  python code\Rl_code\common\plot_mao_figs.py --results ..\code_v6\results
+
+Bo duong PGA-oracle neu can:
+  python code\Rl_code\common\plot_mao_figs.py --results ..\code_v6\results --no_oracle
+
+Dau ra trong ..\code_v6\results\figures:
+  F5_rate_vs_pmax.png / .pdf
+  F6_rate_vs_N.png / .pdf
+  F_mao_ab.png / .pdf
+  mao_figs_data.csv
+
+3. VE CAC HINH SO SANH TONG QUAT
+================================
+File code:
+  code\Rl_code\common\plotter.py
+
+Tu checkout root:
+  python code\Rl_code\common\plotter.py --compare --results ..\code_v6\results
+
+4. DANH GIA MODEL DA TRAIN VA BASELINE, DO THOI GIAN SUY LUAN
+=============================================================
+Goi ZIP:
+  E8_live_evaluator.zip
+
+Goi tu thu muc evaluator (sau khi giai nen ZIP vao E8_live_evaluator):
+  cd D:\moveable_atena\E8_live_evaluator
+  python E8_live_eval.py --project-root D:\moveable_atena\code_v11 --search results --search ..\code_v6\results --device cuda
+
+Lenh tren tu dong tim checkpoint/config da train; danh gia E8 va cac baseline. Ket qua ghi vao:
+  code_v11\results_live_eval\figures\covert_violation_rate.png / .pdf
+  code_v11\results_live_eval\figures\decision_latency_ms_per_slot.png / .pdf
+  code_v11\results_live_eval\comparison_accuracy.csv
+  code_v11\results_live_eval\comparison_latency.csv
+
+Latency la ms/slot voi batch=1, khong phai toc do train. Hinh covert ve ty le slot co leakage that
+vuot p_th; day la viol_rate, khong phai DEP.
+
+5. FILE THAM CHIEU
+==================
+- CLAUDE.md: quy tac du an; muc 6.1 cam chay model tren may viet code.
+- E8_KHAC_BIET_VA_SUA_BAI.txt: dinh nghia E8 va thong so/khac biet thiet ke.
+- GHI_CHU_KET_QUA.txt: lich su cac phien ban va ket qua, bao gom hinh hoi tu.
+- BAN_GIAO_PHIEN.md: viec da lam, trang thai va cac lenh ban giao.
+- code\Rl_code\common\plot_convergence.py: F2 convergence.
+- code\Rl_code\common\plot_mao_figs.py: cac hinh Mao style F5/F6/F_mao_ab.
+- code\Rl_code\common\plotter.py: cac hinh so sanh tong quat.
+
+Neu duong dan code cua ban khong nam truc tiep trong code_v11\code, hay dung --project-root tro toi
+checkout co ca code\Rl_code va code\base_line_code. Cac duong dan --results duoc tinh tu checkout root.
