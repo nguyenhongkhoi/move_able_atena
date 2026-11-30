@@ -87,3 +87,9 @@ Có ba loại khác biệt:
 ## Chi tiết cài đặt của bài tôi chưa nêu (sẽ ghi vào bài nếu anh/chị đồng ý)
 
 Xem toàn bộ các mục `[CHƯA RÕ]` trong `02_mdp_design.md`, `05_hyperparameters.yaml`, `06_baselines.md`, `07_experiment_plan.md`.
+
+## Bài MONET (Quantum AI-enabled 6G Networks), branch `quantum-ppo`, từ 2026-11-30
+
+| # | Bản hội nghị | Sửa thành | Ghi chú |
+|---|---|---|---|
+| Q1 | Actor / critic MLP 256×256 | `network.type` ∈ {mlp, vqc, hybrid, mlp_matched} (`networks/factory.py`). VQC (`networks/vqc.py`): n = 8 qubit, L = 4 lớp, data re-uploading $\phi_\ell=\pi\tanh(A_\ell s+c_\ell)$, mỗi qubit $R_Z(\theta^z)R_Y(\theta^y)R_Z(\phi)R_Y(\phi)$, CZ vòng, đo $\langle Z_i\rangle$ và $\langle Z_iZ_{i+1}\rangle$ (15 giá trị). Actor: $\mu=Bz+b$; critic: $V=w\,\overline{\langle Z\rangle}+v$. Mô phỏng statevector theo batch bằng PyTorch (không PennyLane), khớp ma trận đầy đủ (tests/test_vqc.py). Số tham số (obs 195, act 20): VQC actor 12 948 / critic 12 610; MLP 121 128 / 116 225; mlp_matched rộng 49 (actor 13 074) | Config: `qppo.yaml`, `qppo_hybrid.yaml`, `ppo_mlp_matched.yaml` (đều tắt margin_head). Chưa đổi môi trường (χ Prop. 2, Γ0, active warden: việc 2–3 tuần 1) |

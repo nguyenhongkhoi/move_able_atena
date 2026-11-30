@@ -17,7 +17,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from networks.mlp import GaussianActor, ValueNet
+from networks.factory import build_actor, build_critic, n_params, net_type
 
 from .normalizer import RunningMeanStd
 
@@ -34,16 +34,19 @@ class LagPPO:
         mh = n.get("margin_head") or {}
         mh = mh if mh.get("enabled", False) and cond_idx is not None else None
         self.raw_idx = list(cond_idx) if mh else None
-        self.actor = GaussianActor(obs_dim, act_dim, n["actor_hidden"], n["activation"],
-                                   n["log_std_init"], n.get("ortho_init", True),
-                                   margin_head=mh, cond_idx=cond_idx if mh else None).to(device)
-        self.vr = ValueNet(obs_dim, n["critic_hidden"], n["activation"], n.get("ortho_init", True)).to(device)
+        # MONET (2026-11-30): network.type = mlp | vqc | hybrid | mlp_matched (networks/factory.py)
+        self.actor = build_actor(obs_dim, act_dim, n, margin_head=mh,
+                                 cond_idx=cond_idx if mh else None).to(device)
+        self.vr = build_critic(obs_dim, n).to(device)
         params = list(self.actor.parameters()) + list(self.vr.parameters())
         if self.lagrangian:
-            self.vc = ValueNet(obs_dim, n["critic_hidden"], n["activation"], n.get("ortho_init", True)).to(device)
+            self.vc = build_critic(obs_dim, n).to(device)
             params += list(self.vc.parameters())
         else:
             self.vc = None
+        self.net_info = {"net_type": net_type(n), "actor_params": n_params(self.actor),
+                         "critic_params": n_params(self.vr),
+                         "n_critics": 2 if self.vc is not None else 1}
         self.params = params
         self.lr0 = float(p["lr"])
         self.opt = torch.optim.Adam(params, lr=self.lr0, eps=float(p.get("adam_eps", 1e-5)))

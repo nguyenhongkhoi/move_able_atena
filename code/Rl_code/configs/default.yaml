@@ -112,6 +112,15 @@ ppo:
   value_norm: true               # phương án E4 (v3): chuẩn hóa return cho V_r (v2: loss_v ~2500 nén gradient actor) [Đề xuất]
 
 network:                         # [CHƯA RÕ] toàn bộ
+  type: mlp                      # MONET: mlp | vqc | hybrid (actor VQC, critic MLP) | mlp_matched (networks/factory.py)
+  vqc:                           # MONET kế hoạch mục 3 (networks/vqc.py); chỉ dùng khi type ∈ {vqc, hybrid, mlp_matched}
+    n_qubits: 8
+    n_layers: 4
+    reupload: true               # data re-uploading: mỗi lớp một bộ góc phi_l = pi tanh(A_l s + c_l)
+    shared_encoding: false       # true -> nén 1 lần xuống 2n góc, dùng lại mọi lớp (~3.2k thay vì ~12.7k tham số)
+    enc_init_scale: 0.5          # std của A_l s lúc khởi tạo (góc không bão hòa ở ±pi)
+    theta_init_std: 0.01         # theta gần 0 (barren plateau)
+    critic_readout: mean         # mean: V = w·mean<Z_i> + v | linear: V = u^T z + v
   actor_hidden: [256, 256]
   critic_hidden: [256, 256]
   activation: tanh

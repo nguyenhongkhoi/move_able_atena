@@ -1,0 +1,11 @@
+# MONET (2026-11-30): PPO luong tu hoan toan - actor VQC + critic VQC (de xuat chinh).
+#   python code/Rl_code/train.py --config code/Rl_code/configs/qppo.yaml --seed 0
+# Ket qua: results/qppo_ma/
+_base_: default.yaml
+
+algo: qppo
+
+network:
+  type: vqc
+  margin_head:
+    enabled: false

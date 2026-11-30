@@ -128,6 +128,11 @@ def main(argv: list[str] | None = None) -> dict:
     eval_log = CSVLogger(run.path / "eval_log.csv")
     safe_print(f"== {tag} | experiment={cfg.get('experiment')} | device={device} | obs={env.obs_dim} "
                f"act={env.act_dim} | B={B} N_s={N_s} iters={n_iters} | run={run.run_id}")
+    ni = agent.net_info   # MONET B2: số tham số actor / critic
+    safe_print(f"   net={ni['net_type']} actor_params={ni['actor_params']} critic_params={ni['critic_params']}"
+               f" x{ni['n_critics']}")
+    run.meta.update(ni)
+    run.save_meta()
 
     timer = Timer().start()
     if start_it == 1 and bool(ev.get("eval_at_start", True)):

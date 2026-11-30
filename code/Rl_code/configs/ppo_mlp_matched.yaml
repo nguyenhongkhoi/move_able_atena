@@ -1,0 +1,11 @@
+# MONET (2026-11-30): PPO voi MLP cung so tham so voi ban VQC (cung network.vqc), do sau = actor_hidden.
+#   python code/Rl_code/train.py --config code/Rl_code/configs/ppo_mlp_matched.yaml --seed 0
+# Ket qua: results/ppo_mlpm_ma/
+_base_: default.yaml
+
+algo: ppo_mlpm
+
+network:
+  type: mlp_matched
+  margin_head:
+    enabled: false
