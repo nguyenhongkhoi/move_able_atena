@@ -22,6 +22,18 @@ import torch
 K0 = 2.0 * math.pi
 
 
+def spec_norm(M: torch.Tensor) -> torch.Tensor:
+    """||M||_2 [..] không dùng SVD: 1 hàng/cột -> chuẩn vector; còn lại sqrt(lambda_max) của Gram nhỏ hơn
+    (eigvalsh). Lý do (2026-11-30): torch.linalg.matrix_norm(ord=2) = SVD batch số phức trên CUDA báo
+    'illegal memory access' với F0^W hạng thấp (hàng path thừa = 0), batch 50, RTX 3060."""
+    m, n = M.shape[-2], M.shape[-1]
+    if m == 1 or n == 1:
+        return torch.linalg.vector_norm(M, dim=(-2, -1))
+    G = M @ M.conj().transpose(-1, -2) if m <= n else M.conj().transpose(-1, -2) @ M
+    G = 0.5 * (G + G.conj().transpose(-1, -2))
+    return torch.sqrt(torch.linalg.eigvalsh(G)[..., -1].clamp_min(1e-300))
+
+
 def _row_norms(W: torch.Tensor) -> torch.Tensor:
     """||w_n|| [B, N] (hàng n của W [B, N, K])."""
     return torch.linalg.vector_norm(W, dim=-1)
@@ -46,7 +58,8 @@ def theta_bound(W: torch.Tensor, F0: torch.Tensor, Tc: torch.Tensor, eps_rho: to
     c = c_coef(Tc, eps_rho)                                              # [B,N]
     wn = _row_norms(W)                                                   # [B,N]
     sL = math.sqrt(L0)
-    t1 = torch.sqrt(L0 * (c ** 2).sum(-1)) * torch.linalg.matrix_norm(W, ord=2)
+    F0 = F0[:, :L0]                                                      # chỉ L0 path thật
+    t1 = torch.sqrt(L0 * (c ** 2).sum(-1)) * spec_norm(W)
     t2 = sL * (c * wn).sum(-1)
     Ax, Ay = gtilde_W(F0, Tc, W)
     fro = torch.sqrt((Ax.abs() ** 2).sum(dim=(-1, -2)) + (Ay.abs() ** 2).sum(dim=(-1, -2)))
@@ -59,7 +72,7 @@ def robust_amp_aod(W: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor, 
                    eps_g: torch.Tensor, Tc: torch.Tensor, eps_rho: torch.Tensor, L0: int) -> torch.Tensor:
     """Vế trái (17) -> [B]. Bình phương = cận trên P_w với mọi sai số (7)–(8)."""
     a = torch.linalg.vector_norm(torch.einsum("bnk,bn->bk", W.conj(), h0_hat), dim=-1)
-    b = torch.linalg.matrix_norm(F0_hat @ W, ord=2)
+    b = spec_norm(F0_hat[:, :L0] @ W)
     return a + eps_g * b + (g0_norm + eps_g) * theta_bound(W, F0_hat, Tc, eps_rho, L0)
 
 

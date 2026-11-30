@@ -37,8 +37,9 @@ def leakage_true(W: torch.Tensor, h0: torch.Tensor) -> torch.Tensor:
 
 
 def spectral_norm(A: torch.Tensor) -> torch.Tensor:
-    """||A||_2 (giá trị kỳ dị lớn nhất), batched."""
-    return torch.linalg.matrix_norm(A, ord=2)
+    """||A||_2 (giá trị kỳ dị lớn nhất), batched. Không dùng SVD (lỗi CUDA với ma trận hạng thấp, 2026-11-30)."""
+    from .robust_aod import spec_norm
+    return spec_norm(A)
 
 
 def robust_leakage_amp(W: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor,
