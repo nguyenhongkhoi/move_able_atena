@@ -76,7 +76,14 @@
 5. Nếu được yêu cầu: soạn nháp Sec. 5.2 (Action/State theo kiểu optimization-driven DRL) và đoạn Results.
 6. Gộp kết quả cuối: `rebuild_leaderboard.py`, `plotter --compare`. Loại các run: BSUM trước `20261107_140000`, lagppo `20261107_180002`, mọi run mu_robust (bài sau), bc_ma, gs_full hold_slots.
 
-## 8. Bản đồ các phiên bản code (zip ở gốc dự án; máy chạy có thư mục cùng tên)
+## 8. Bản đồ các phiên bản code
+
+> **Từ 2026-11-30 dự án nằm trên GitHub (public): https://github.com/nguyenhongkhoi/move_able_atena**
+> - `main` = code_v11 + tài liệu. Các bản cũ là commit có tag `code_v1` … `code_v11` (lấy lại: `git checkout code_v6`). Zip cũ ở gốc đã xóa.
+> - Nhánh `results` = results_v6_lite (bản đầy đủ, có `ts_lagppo_ma`), results_v5_final_lite, lagppo_N4N8_lite, ideal_teacher_student_N4(-v2).
+> - Bản tiếp theo (ý tưởng mới, vẫn có WMMSE + PPO, thêm quantum): làm trên branch mới tách từ `main`.
+
+Bảng cũ (zip; máy chạy có thư mục cùng tên):
 
 | Zip | Nội dung chính | Ghi chú |
 |---|---|---|
