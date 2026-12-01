@@ -155,3 +155,20 @@ def test_bsum_monet_model_and_run():
     assert torch.allclose(h[:, 1:], e["Hc"], atol=1e-9) and torch.allclose(h[:, 0], e["h0"], atol=1e-9)
     m = evaluate_point(cfg, BSUMPDAPolicy(cfg, dev), 30.0, 0.0, 2, dev)
     assert m["viol_rate"] == 0.0 and m["R_bar"] > 0.0
+
+
+def test_oracle_mu_grid_not_worse():
+    """Genie chọn mu theo slot trên kênh thật (lưới chứa a_mu = 0) không thua bản mu cố định."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base_line_code"))
+    from evaluation import evaluate_point
+    from pga.policy import PGAPolicy
+    dev = torch.device("cpu")
+    cfg = _cfg("monet", pga__iters_per_slot=2, pga__oracle=True, pga__oracle_bf="wmmse")
+    r = {}
+    for name, grid in (("fixed", [0.0]), ("best", [-1.0, 0.0, 1.0])):
+        set_by_dotted(cfg, "pga.oracle_a_mu_grid", grid)
+        m = evaluate_point(cfg, PGAPolicy(cfg, dev), 30.0, 0.0, 2, dev)
+        assert m["viol_rate"] == 0.0
+        r[name] = m["R_bar"]
+    assert r["best"] >= r["fixed"] - 1e-9, r
