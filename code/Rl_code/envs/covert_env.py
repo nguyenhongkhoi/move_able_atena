@@ -140,22 +140,25 @@ class CovertMAEnv:
     def _monet_init(self, mc: dict) -> None:
         """Tham số mô hình MONET (sec_model_covertness Sec. 1.2–1.3, 2.2; kế hoạch mục 2, 5).
 
+        Warden ĐỨNG YÊN, "active" = chỉ jam pha training (tác giả chốt 2026-12-01; bỏ mô hình warden
+        di chuyển / AoD trôi omega_w của bản nháp lý thuyết). AoD warden cố định trong episode, AP ước
+        lượng lại ở mỗi lần training (đầu block) với sai số góc <= eps_a_est.
+
         Ký hiệu: tau_t = (t mod T_b) + 1 (tuổi ước lượng), gamma_J = P_J beta0 d0^-alpha / sigma^2 (JNR),
             nu^2(gamma_J)     = nu0^2 (1 + gamma_J)                                   (6)
             eps_a_est(gamma_J) = min(eps_a_max, c_a / sqrt(gamma_J))                    (10)
             delta0(tau)       = min(delta0_max, c_g / sqrt(gamma_J)) + xi_g tau          (10)
-            omega_w           = v_w T_s / d0                                            (4)
-            eps_rho^t         = L_rho (eps_a_est + omega_w tau_t)                       (9)*
-        (*) bản .tex ghi L_rho eps_a + omega_w tau; ở đây nhân L_rho cho cả phần trôi vì omega_w là
-            tốc độ trôi GÓC, cận ||Δrho|| <= L_rho ||Δa|| mới đúng cho mọi realization.
+            eps_rho           = L_rho eps_a_est                                          (9) (không trôi)
         """
         if self.warden_err_mode == "worst":
             raise ValueError("monet: chưa hỗ trợ csi.warden_err_mode=worst")
+        for k in ("v_w", "slot_s", "heading_std"):
+            if mc.get(k) not in (None, 0, 0.0):
+                raise ValueError(f"monet.{k}: warden đứng yên (2026-12-01), không còn mô hình di chuyển")
         self.mon_cfg = {
-            "slot_s": float(mc.get("slot_s", 0.01)),
-            "v_w": float(mc.get("v_w", 1.0)),
-            "heading_std": float(mc.get("heading_std", 0.3)),
             "P_J_dBm": None if mc.get("P_J_dBm") is None else float(mc["P_J_dBm"]),
+            "P_J_train_dBm": (None if mc.get("P_J_train_dBm") is None
+                              else tuple(float(x) for x in mc["P_J_train_dBm"])),
             "eps_a_max": float(mc.get("eps_a_max", 0.02)),
             "c_a": float(mc.get("c_a", 0.02)),
             "delta0_max": float(mc.get("delta0_max", 0.1)),
@@ -172,36 +175,41 @@ class CovertMAEnv:
             if self.mon_cfg[k] not in ("aod", "gain_only"):
                 raise ValueError(f"monet.{k} phải là aod | gain_only")
 
-    def _monet_episode(self) -> None:
-        """Rút quỹ đạo AoD warden, ước lượng theo block, sai số gain theo slot (common random numbers)."""
+    def _monet_episode(self, train: bool = False) -> None:
+        """Rút AoD warden (cố định), ước lượng theo block, sai số gain theo slot (common random numbers).
+
+        P_J: train=True và có monet.P_J_train_dBm = [lo, hi] -> mỗi instance rút P_J ~ U[lo, hi] dBm
+        (tác giả 2026-12-01: phải jam lúc train thì agent mới học được cách tránh active warden);
+        ngược lại dùng monet.P_J_dBm cố định (đánh giá / sweep P_J; null = không jam).
+        """
         mc, B, dev, g = self.mon_cfg, self.B, self.device, self.gen
         Ns, Tb, nB, L, L0 = self.N_s, self.T_b, self.n_blocks, self.L, self.sampler.Lw
         f64 = torch.float64
         mask0 = self.geo.path_mask[0]                                         # [L]
         beta_w = self.geo.beta[:, 0]                                          # beta0 d0^-alpha / sigma^2
-        gJ = (torch.zeros(B, dtype=f64, device=dev) if mc["P_J_dBm"] is None
-              else 10.0 ** ((mc["P_J_dBm"] - 30.0) / 10.0) * beta_w)
+        if train and mc["P_J_train_dBm"] is not None:
+            lo, hi = mc["P_J_train_dBm"]
+            pj = lo + (hi - lo) * rand((B,), g, dev)
+            gJ = 10.0 ** ((pj - 30.0) / 10.0) * beta_w
+        elif mc["P_J_dBm"] is None:
+            gJ = torch.zeros(B, dtype=f64, device=dev)
+        else:
+            gJ = 10.0 ** ((mc["P_J_dBm"] - 30.0) / 10.0) * beta_w
         inv_sq = torch.where(gJ > 0, 1.0 / torch.sqrt(gJ.clamp_min(1e-300)), torch.full_like(gJ, float("inf")))
         eps_a = torch.clamp(mc["c_a"] * inv_sq, max=mc["eps_a_max"])
         d0g = torch.clamp(mc["c_g"] * inv_sq, max=mc["delta0_max"])
-        omega_w = mc["v_w"] * mc["slot_s"] / self.geo.dist_m[:, 0]           # [B] rad/slot
-        # quỹ đạo góc (th, ph) của từng path warden: a^{t+1} = a^t + omega_w [cos h, sin h], h ngẫu nhiên dần
+        # AoD (th, ph) thật của từng path warden: CỐ ĐỊNH trong episode (warden đứng yên)
         u = rand((B, L), g, dev)
         a0 = torch.stack([torch.arccos(1.0 - 2.0 * u), uniform((B, L), 0.0, math.pi, g, dev)], dim=-1)
-        h = uniform((B, L), 0.0, 2 * math.pi, g, dev)[:, None] + \
-            torch.cumsum(torch.randn(B, Ns, L, generator=g, device=dev, dtype=f64) * mc["heading_std"], dim=1)
-        steps = omega_w[:, None, None, None] * torch.stack([torch.cos(h), torch.sin(h)], dim=-1)
-        ang = torch.cat([a0[:, None], a0[:, None] + torch.cumsum(steps, dim=1)], dim=1)   # [B,Ns+1,L,2]
-        # ước lượng ở lúc training của block j (= ang[j T_b]) + e, ||e|| <= eps_a (đều trong hình tròn)
-        jidx = torch.arange(nB, device=dev) * Tb
+        # ước lượng ở mỗi lần training (đầu block j) = a0 + e_j, ||e_j|| <= eps_a (đều trong hình tròn)
         r = eps_a[:, None, None] * torch.sqrt(rand((B, nB, L), g, dev))
         pe = uniform((B, nB, L), 0.0, 2 * math.pi, g, dev)
-        ang_hat = ang[:, jidx] + torch.stack([r * torch.cos(pe), r * torch.sin(pe)], dim=-1)
+        ang_hat = a0[:, None] + torch.stack([r * torch.cos(pe), r * torch.sin(pe)], dim=-1)   # [B,nB,L,2]
         m4 = mask0[None, None, :, None]
-        rho_true = rho_of_angles(ang[:, 1:]) * m4                             # slot t dùng ang[t+1]
+        rho_true = (rho_of_angles(a0[:, None]) * m4).expand(B, Ns, L, 2)     # giống nhau mọi slot
         rho_hat = rho_of_angles(ang_hat) * m4
         tau = (torch.arange(Ns, device=dev) % Tb + 1).to(f64)                # [Ns]
-        eps_rho = mc["L_rho"] * (eps_a[:, None] + omega_w[:, None] * tau[None])
+        eps_rho = (mc["L_rho"] * eps_a)[:, None].expand(B, Ns)               # (9): hằng theo slot
         # sai số gain warden: ||dg0^t|| <= eps_g^t = delta0(tau_t) ||g0^_j||, đều trong quả cầu R^{2 L0}
         bidx = torch.clamp(torch.arange(Ns, device=dev) // Tb, max=nB - 1)
         g0h = self.blocks.g_hat[:, :, 0]                                      # [B,nB,L]
@@ -218,7 +226,7 @@ class CovertMAEnv:
         self.geo.rho_hat[:, 1:] = self.geo.rho[:, 1:]
         self.mon = {"rho_true": rho_true, "rho_hat": rho_hat, "eps_rho": eps_rho, "eps_g": eps_g,
                     "g0_true": g0_true, "gammaJ": gJ, "nu": self.sampler.nu * sc, "tau": tau,
-                    "eps_a": eps_a, "omega_w": omega_w}
+                    "eps_a": eps_a}
 
     def _slot(self) -> int:
         return min(self.t, self.N_s - 1)
@@ -366,9 +374,10 @@ class CovertMAEnv:
         self.geo = self.sampler.sample_geometry(B, self.gen, mu)
         self.blocks = self.sampler.sample_blocks(self.geo, self.n_blocks, self.gen)
         if self.monet:
-            self._monet_episode()
+            # train (p_max_dBm = None): P_J rút đều theo dBm mỗi instance để agent học với mọi mức jam
+            self._monet_episode(train=p_max_dBm is None)
 
-        keep = self.keep_positions_default if keep_positions is None else keep_positions
+        keep =self.keep_positions_default if keep_positions is None else keep_positions
         if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
             self.T = self.fpa_positions[None].expand(B, -1, -1).clone()
         self.t = 0

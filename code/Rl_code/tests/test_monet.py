@@ -35,8 +35,8 @@ def test_dims():
 
 
 def test_aod_error_within_bound():
-    """||rho_true^t - rho_hat_j|| <= eps_rho^t cho mọi slot, mọi path warden (v_w lớn, eps_a lớn)."""
-    env = CovertMAEnv(_cfg(monet__v_w=10.0, monet__eps_a_max=0.1, system__L_warden=2),
+    """||rho_true - rho_hat_j|| <= eps_rho cho mọi slot, mọi path warden (eps_a lớn); warden đứng yên."""
+    env = CovertMAEnv(_cfg(monet__eps_a_max=0.1, system__L_warden=2),
                       n_envs=16, device="cpu", seed=0)
     env.reset(seed=3, p_max_dBm=30.0)
     m = env.mon
@@ -45,6 +45,11 @@ def test_aod_error_within_bound():
     d = torch.linalg.vector_norm(m["rho_true"][:, :, :L0] - m["rho_hat"][:, bidx, :L0], dim=-1)   # [B,Ns,L0]
     assert (d <= m["eps_rho"][..., None] + 1e-12).all()
     assert (d.amax() > 0.2 * m["eps_rho"].amax())        # không suy biến
+    # warden đứng yên: AoD thật giống nhau mọi slot, eps_rho hằng theo slot
+    assert torch.equal(m["rho_true"], m["rho_true"][:, :1].expand_as(m["rho_true"]))
+    assert torch.equal(m["eps_rho"], m["eps_rho"][:, :1].expand_as(m["eps_rho"]))
+    # ước lượng ở các block khác nhau (rút lại sai số mỗi lần training)
+    assert not torch.equal(m["rho_hat"][:, 0], m["rho_hat"][:, 1])
     # sai số gain trong quả cầu
     g0h = env.blocks.g_hat[:, bidx, 0]
     dg = torch.linalg.vector_norm(m["g0_true"] - g0h, dim=-1)
@@ -82,8 +87,11 @@ def test_gamma0_aod_term_low_rank():
 
 
 def test_robust_chi_never_violates():
-    """chi theo Cor. 2.3: không slot nào vi phạm covert thật, kể cả sai số AoD lớn + warden nhanh + jam."""
-    cfg = _cfg(monet__v_w=10.0, monet__eps_a_max=0.1, monet__P_J_dBm=20.0)
+    """chi theo Cor. 2.3: không slot nào vi phạm covert thật, kể cả sai số AoD lớn + jam."""
+    import pytest
+    with pytest.raises(ValueError):                       # mô hình di chuyển đã bỏ
+        CovertMAEnv(_cfg(monet__v_w=1.0), n_envs=2, device="cpu", seed=0)
+    cfg = _cfg(monet__eps_a_max=0.1, monet__P_J_dBm=20.0)
     env = CovertMAEnv(cfg, n_envs=16, device="cpu", seed=0)
     g = torch.Generator().manual_seed(0)
     for ep in range(2):
@@ -172,3 +180,18 @@ def test_oracle_mu_grid_not_worse():
         assert m["viol_rate"] == 0.0
         r[name] = m["R_bar"]
     assert r["best"] >= r["fixed"] - 1e-9, r
+
+
+def test_pj_random_in_training_fixed_in_eval():
+    """Train (p_max_dBm=None): gamma_J khác nhau giữa các instance; đánh giá: gamma_J cố định theo P_J_dBm."""
+    env = CovertMAEnv(_cfg("monet"), n_envs=16, device="cpu", seed=0)
+    env.reset()
+    gj = env.mon["gammaJ"]
+    assert gj.std() > 0 and (gj > 0).all()
+    env.reset(seed=1, p_max_dBm=30.0)
+    beta_w = env.geo.beta[:, 0]
+    exp = 10.0 ** ((env.mon_cfg["P_J_dBm"] - 30.0) / 10.0) * beta_w
+    assert torch.allclose(env.mon["gammaJ"], exp)
+    env2 = CovertMAEnv(_cfg("monet", monet__P_J_dBm=None, monet__P_J_train_dBm=None), n_envs=4, device="cpu", seed=0)
+    env2.reset()
+    assert (env2.mon["gammaJ"] == 0).all()

@@ -143,8 +143,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
 MONET_SWEEPS = {
     "eps_a": ("monet.eps_a_max", "eps_a_values"),
     "P_J": ("monet.P_J_dBm", "P_J_dBm_values"),
-    "v_w": ("monet.v_w", "v_w_values"),
-}
+}   # sweep v_w đã bỏ 2026-12-01 (warden đứng yên)
 
 
 def _point_key(p: dict) -> tuple:
@@ -180,7 +179,7 @@ def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
             for mu in sw.get("mu_a_values", [0.0]):
                 pts.append({"sweep": "mu_a", "x": float(mu), "p_max_dBm": eval_p, "mu_a": float(mu)})
         elif s in MONET_SWEEPS:
-            # MONET (2026-11-30): H1/H2 eps_a, H5 P_J, H6 v_w — mỗi điểm đặt một khóa cấu hình
+            # MONET: H1/H2 eps_a, H5 P_J — mỗi điểm đặt một khóa cấu hình
             key, values_key = MONET_SWEEPS[s]
             for v in sw.get(values_key, []):
                 pts.append({"sweep": s, "x": float(v), "p_max_dBm": eval_p, "mu_a": mu0, "set": {key: float(v)}})
