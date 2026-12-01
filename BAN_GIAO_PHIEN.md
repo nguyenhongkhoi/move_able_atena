@@ -1,4 +1,4 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-11-30 23:11, phiên MONET; mục 1–9 = bài hội nghị cũ)
+# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~17:15, phiên MONET; mục 1–9 = bài hội nghị cũ)
 
 > **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
 > Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
@@ -18,17 +18,19 @@
 - Repo public https://github.com/nguyenhongkhoi/move_able_atena — **branch `quantum-ppo`** (main = code_v11 bài hội nghị,
   tag `code_v1..v11`, nhánh `results` = kết quả bài hội nghị). Người dùng chọn public.
 
-### 0.2 Code đã viết (branch quantum-ppo, commit mới nhất 39a19a2)
+### 0.2 Code đã viết (branch quantum-ppo, commit mới nhất 33d8cf4 — xem thêm mục 0.8)
 - `networks/vqc.py`: mô phỏng statevector batch bằng PyTorch (không PennyLane), khớp ma trận đầy đủ (test_vqc).
   `networks/factory.py`: `network.type` = mlp | vqc | hybrid | mlp_matched. Config: `qppo.yaml`, `qppo_hybrid.yaml`,
   `ppo_mlp_matched.yaml`. Số tham số (obs 195, act 20): VQC actor 12 948 / critic 12 610; MLP 121 128 / 116 225;
   mlp_matched rộng 49. train.py in + ghi `meta.json` (net_type, actor_params, critic_params).
+  **Số tham số thật trên MONET (meta.json, obs 199, act 19):** VQC actor 11 267 / critic 10 946; MLP 256 actor
+  114 214 / critic 109 569; mlp_matched 11 177 / 10 830; hybrid = actor VQC + critic MLP. Dùng số này khi viết bài.
 - Môi trường MONET (`--experiment monet | monet_pmax | monet_conf`, khối `monet:` trong default.yaml,
   `envs/robust_aod.py`, `CovertMAEnv._monet_init/_monet_episode/est_model/chi_rescale/robust_amp/mu_mmse/mu_rel`):
   N=6, K=3, L0=1, L_k=4, ε_a=0.02, v_w=1 m/s, μ_mult=100, action 3N+1 (bỏ margin), state +4. Chi tiết: DEVIATIONS Q2.
   gradient.py và PGA dùng chung est_model/chi_rescale. Sweep mới trong evaluation: `eps_a`, `P_J`, `v_w`.
-  BSUM-PDA **chưa hỗ trợ** MONET (raise NotImplementedError).
-- Test: `tests/test_vqc.py` (7), `tests/test_monet.py` (7) → pytest 66 passed trên 3060.
+  BSUM-PDA đã hỗ trợ MONET từ 2026-12-01 (mục 0.8).
+- Test: `tests/test_vqc.py` (7), `tests/test_monet.py` (10 từ 2026-12-01; pass trên 3060, 4060 Ti, 4090 netlab).
   `tests/gpu_check_monet.py` = kiểm GPU nhanh (không train).
 - **Lỗi đã sửa:** SVD batch số phức trên CUDA (`matrix_norm(ord=2)`) báo illegal memory access với F̂0W hạng thấp →
   `robust_aod.spec_norm` (eigvalsh Gram), `covert.spectral_norm` cũng dùng hàm này.
@@ -65,7 +67,7 @@ bỏ, chỉ chạy MONET. Các thư mục run dở trong `results\` (không có 
 | lagppo MLP 256 (default) | 17.37 | 0 | 0.964 | 3.8 h |
 | gs_full (không học) | 17.24 | 0 | 0.965 | — |
 | gs_full_passive (monet_pmax, v_w=0) | 17.35 | 0 | 0.972 | — |
-| pga_oracle | 16.76 | 0 | 1.00 | — |
+| pga_oracle (MMSE một lần — KHÔNG phải cận, xem 0.8) | 16.76 | 0 | 1.00 | — |
 | fpa_wmmse | 12.31 | 0 | 0.751 | — |
 | gs_full_nullF0 | 10.45 | 0 | 0.463 | — |
 | gs_full_confdesign | 8.95 (raw 20.07) | 0.548 | 1.00 | — |
@@ -74,19 +76,74 @@ bỏ, chỉ chạy MONET. Các thư mục run dở trong `results\` (không có 
 - 4 agent chênh nhau ≤ 0.11, hơn gs_full 0.13–0.24 → 1 seed, dưới ngưỡng 0.3 → chưa kết luận.
 - G1: VQC ngang MLP (không cần lùi về hybrid), nhưng RL gần như không học thêm (giống bài hội nghị: gs_full ≈ E8).
 
-### 0.6 Chưa làm (theo thứ tự)
-1. ~~So đường học 4 agent s0~~ XONG (mục 0.5b). Chờ người dùng quyết định hướng G1.
-2. Seed 1, 2 cho 4 biến thể (8 run) khi có máy: 5060 Ti đang chạy run fashion của người dùng (repo full_quantum,
-   không đụng); 4090 không SSH được (23:00 ngày 30/11) → báo người dùng kiểm Radmin/máy.
-3. Hung-PPO / Hung-TD3 trên MONET (`code/base_line_code/hung_ppo/run.py`, `hung_td3/train.py` + `--experiment monet`).
-4. Ablation qubit {4,6,8}, lớp {2,4,6}, re-uploading (`--set network.vqc.n_qubits=...`) cho bảng B2.
-5. Đo thời gian suy luận khi máy rảnh (measure_inference.py) cho B2.
-6. Kết quả cần lưu → nhánh `results` (thư mục con monet/), file lớn để lại máy chạy.
-7. Viết Sec. 4–5 (bài toán, MDP, agent lượng tử) nếu người dùng yêu cầu.
+### 0.8 Phiên 2026-12-01: baseline chuẩn + cận perfect-CSI
+**Quy tắc baseline (thầy chốt 2026-12-01, đã lưu memory `monet-baseline-rule`):** baseline = model cũ giải bài MONET,
+KHÔNG dùng yếu tố mới của mình (χ robust AoD Cor. 2.3, Γ0 aod, thông tin AoD trôi). Bản nào có các yếu tố đó chỉ là
+ablation, đặt tên rõ. Run đã chạy cứ giữ. Xong baseline → mục tiêu chính là **tối ưu RL**.
 
-### 0.7 Lưu ý máy chạy (phiên này)
-- Venv chung `D:\workspaceq\venv` trên 3060 và 4060 Ti trước đó THIẾU pyyaml/tqdm/cvxpy/pytest → đã cài vào venv đó
-  (pip trên 4060 Ti có cảnh báo DNS pypi.ngc.nvidia.com, vẫn cài được).
+Code mới (DEVIATIONS Q3):
+- `pga/policy.py`: `pga.oracle_bf: wmmse` (oracle dùng WMMSE kênh thật) + `pga.oracle_a_mu_grid` (genie chọn μ mỗi slot
+  trên kênh thật). Config `pga_oracle_wmmse.yaml` (μ cố định), `pga_oracle_best.yaml` (lưới 9 giá trị a_mu ∈ [−1, 1]).
+- `bsum_pda/policy.py`: hỗ trợ MONET (kênh từ `env.est_model`; dồn pha tâm vùng vào ĝ cho SCA của Mao, `_model`);
+  `est_model` trả thêm `rho`. Ràng buộc covert của Mao vẫn không robust.
+- Baseline đúng bài gốc: `--set algo=<x>_orig --set env.interface_overrides.rescale=false` (Hung, BSUM);
+  thiết kế cũ cho FPA-WMMSE/PGA-hold: `--set algo=<x>_conf --set monet.chi_mode=gain_only --set monet.gamma0_mode=gain_only`.
+- Test mới: `test_oracle_wmmse_bound`, `test_bsum_monet_model_and_run`, `test_oracle_mu_grid_not_worse`.
+- `plotter.py`: style cho pga_oracle_wmmse / pga_oracle_best (chưa có style cho qppo, *_orig, *_conf → vẽ ra màu đen).
+
+**Kết quả mới (seed 0, @30 dBm, 200 ep) [summary.csv trên máy chạy]:**
+| Nhóm | Thuật toán (algo_tag) | R̄ | viol |
+|---|---|---|---|
+| Baseline cũ | fpa_wmmse_conf_fpa | 13.75 | 0.155 |
+| | pga_hold_conf_ma | 9.70 | 0.512 |
+| | gs_full_confdesign (= pp bài hội nghị) | 8.95 | 0.548 |
+| | hung_ppo_orig_ma / hung_td3_orig_ma | 0.051 / 0.003 | 0.961 / 0.998 |
+| Ablation | pga_hold_ma (thiết kế MONET) | 17.11 | 0 |
+| | pga_oracle_wmmse_ma (perfect CSI, μ cố định) | 16.997 | 0 (χ = 1) |
+| | hung_ppo_ma có χ s0/s1/s2 | 0.22 / 0.226 / 0.242 | 0 |
+| | hung_td3_ma có χ s0/s1/s2 | 0.17 / 0.139 / 0.124 | 0 |
+- Perfect-CSI μ cố định < agent vì μ = μ_ref×100 phạt leakage quá nặng (χ = 1, không dùng hết ngân sách p_th); agent tự
+  chọn μ. Bản `pga_oracle_best` (genie μ) đang chạy — dự đoán > agent; nếu không thì xem tiếp vị trí (vẫn do PGA).
+- FPA-WMMSE thiết kế cũ (13.75, viol 15.5%) > FPA thiết kế mới (12.31, viol 0) theo metric covert → bài phải trình bày
+  viol cạnh R̄.
+- VQC ≈ MLP (17.48 / 17.46 / 17.37): chỉ được nói "tương đương với ~10× ít tham số"; MLP nhỏ cùng số tham số cũng
+  17.46 → không claim quantum advantage.
+- Báo cáo cho thầy (artifact riêng tư): https://claude.ai/artifact/GJR9X3tm5MtaaYRRn7ZDNf (file nguồn ở scratchpad phiên,
+  có thể mất; cập nhật bằng `url`).
+
+**Đang chạy (khởi chạy 2026-12-01 ~14:00–14:45, chưa có số; chỉ ghi kết quả khi xong cả 23 điểm sweep, log bị đệm):**
+| Máy | Thư mục | Run | Log launcher |
+|---|---|---|---|
+| 3060 | `D:\workspaceq\move_able_atena_monet` | bsum_pda_orig MA + FPA (rescale=false) | `D:\workspaceq\logs\bsumorig_{A,B}.log` |
+| 3060 | như trên | pga_oracle_best | `oracle2_A.log` |
+| 4060 Ti | `D:\workspaceq\move_able_atena` | bsum_pda MA + FPA (có χ, ablation) | `bsum_{A,B}.log` |
+Dự kiến xong ~19–21h ngày 01/12. Launcher chung (bản trong repo `tools_runner/monet_runner.ps1`): `D:\workspaceq\_setup\monet_runner.ps1 -Repo <dir> -Jobs <file> -Stream X
+-Tag t [-Setup] [-Pip]` (file job: `stream|tên|script|args`; ghi `D:\workspaceq\logs\<tag>_<stream>.log` các dòng
+SMOKE/FULL/ALL_DONE). **Bẫy đã gặp:** trong bash, `"\\$VAR"` thành `\$VAR` (không mở rộng) → đường dẫn hỏng, job list
+rỗng; dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Heredoc bash làm hỏng `\` trong LaTeX (đã sửa DEVIATIONS Q3).
+
+### 0.6 Chưa làm (theo thứ tự)
+1. Khi BSUM gốc + pga_oracle_best xong: cập nhật bảng + báo cáo artifact.
+2. **Tối ưu RL (mục tiêu chính).** Đường học phẳng; RL hơn gs_full 0.13–0.24 (1 seed). Bước đầu đề xuất (chưa duyệt):
+   (a) đánh giá policy lúc khởi tạo (it 0) trên 200 ep @30 dBm để biết RL có học không (khởi tạo β = 0.5 ≠ gs_full β = 1);
+   (b) bản gs_full tìm kỹ (nhiều vòng PGA, quét μ) để đo phần RL còn lấy được (tách khỏi phần do CSI);
+   (c) nếu còn chỗ: state nhìn trước AoD trôi, μ theo user, nới residual vị trí, lề χ thích nghi.
+3. Seed 1, 2 cho 4 agent (8 run) — `D:\workspaceq\_setup\agents_seeds.ps1` đã viết (bản trong repo: `tools_runner/agents_seeds.ps1`,
+   tham số `-Py`; chưa chạy). Lệnh: `train.py --config code/Rl_code/configs/<qppo|qppo_hybrid|ppo_mlp_matched|default>.yaml --experiment monet --seed s`.
+4. Hình MONET: chưa có hình nào. Cần style plotter cho tên mới; hình R̄ + viol theo p_max, ε_a, P_J, v_w (dữ liệu đã có trong
+   eval_sweep của mọi run monet); đường học 3 seed; bar + thời gian.
+5. Ablation qubit {4,6,8} × lớp {2,4,6}, re-uploading (bảng B2); đo thời gian suy luận (measure_inference.py).
+6. Có thể thêm dòng agent bài hội nghị (LagPPO E8 thiết kế cũ) train trên MONET nếu thầy muốn (~4 h).
+7. Kết quả cần lưu → nhánh `results` (thư mục con monet/), file lớn để lại máy chạy.
+
+### 0.7 Lưu ý máy chạy
+- Venv chung `D:\workspaceq\venv` trên 3060 và 4060 Ti đã có pyyaml/tqdm/cvxpy/pytest.
+- **4090 netlab:** venv chung là **torch 2.15.0+cpu (không CUDA)** → run chạy CPU. **Không vào được pypi.org** (pip timeout
+  17:01 ngày 01/12) → `D:\workspaceq\venv_cu128` tạo ra nhưng rỗng. SSH cũng chập chờn (timeout lúc 17:05 dù Radmin
+  online). Muốn dùng GPU 4090: nhờ người dùng cài torch cu128 qua AnyDesk (có internet) hoặc tìm wheel. Repo
+  `D:\workspaceq\move_able_atena` (commit 2535079) đã clone, đã chạy Hung + `_conf` ở đây.
+- 4060 Ti có người khác chạy `run_quantum.py` (Anaconda) → job của mình đặt BelowNormal.
+- 4090 busan, 5060 Ti: GPU bận (người khác / run của người dùng) — không dùng.
 - Tốc độ (môi trường hội nghị, trước khi dừng): qppo 3060 ~60 s/it; hybrid / mlp_matched 4060 Ti (2 song song) ~45–47 s/it.
 
 ---

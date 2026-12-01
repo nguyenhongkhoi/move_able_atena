@@ -559,3 +559,7 @@ GHI CHÚ KHÁC
     cho kịch bản mu_robust; xem lại khi có kết quả.
   - results.zip lần đầu bị cắt dở; luôn kiểm tra dung lượng file zip khi chép giữa 2 máy.
   - Giải nén kết quả để đọc: scratchpad của phiên (không giải nén đè lên thư mục dự án).
+
+==========================================================================================
+BAI MONET (branch quantum-ppo, tu 2026-11-30): so lieu va trang thai run nam trong BAN_GIAO_PHIEN.md muc 0.5b va 0.8
+(seed 0 @30 dBm: qppo 17.48, gs_full 17.24, baseline cu 0.003-13.75 voi viol 15-100%).

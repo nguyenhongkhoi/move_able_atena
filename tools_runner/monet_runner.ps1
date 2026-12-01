@@ -1,0 +1,51 @@
+param([string]$Repo, [string]$Jobs, [string]$Stream, [string]$Tag, [switch]$Setup, [switch]$Pip)
+# Jobs file: one job per line "stream|name|script|arg1 arg2 ..." ; lines starting with # ignored
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$W = 'D:\workspaceq'
+$PY = "$W\venv\Scripts\python.exe"
+$env:TEMP = "$W\.tmp"; $env:TMP = "$W\.tmp"; $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+$env:PIP_CACHE_DIR = "$W\.cache\pip"
+New-Item -ItemType Directory -Force "$W\logs", "$W\.tmp" | Out-Null
+$L = "$W\logs\$($Tag)_$Stream.log"
+$flag = "$W\logs\$($Tag).ready"
+$bad = "$W\logs\$($Tag).fail"
+try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
+"START $(Get-Date -Format s) PID=$PID" | Out-File $L -Encoding utf8
+if ($Setup) {
+  Remove-Item $flag, $bad -ErrorAction SilentlyContinue
+  if (-not (Test-Path "$Repo\.git")) { git clone -q -b quantum-ppo https://github.com/nguyenhongkhoi/move_able_atena.git $Repo *>> $L }
+  else { git -C $Repo fetch -q origin; git -C $Repo checkout -q quantum-ppo; git -C $Repo pull -q }
+  if ($Pip) { & $PY -m pip install -q pyyaml pytest *>> $L; "PIP EXIT $LASTEXITCODE" | Out-File $L -Append -Encoding utf8 }
+  Set-Location $Repo
+  New-Item -ItemType Directory -Force "$Repo\logs" | Out-Null
+  & $PY -m pytest -q code/Rl_code/tests/test_monet.py *> "$Repo\logs\pytest_$Tag.log"
+  "PYTEST EXIT $LASTEXITCODE" | Out-File $L -Append -Encoding utf8
+  if ($LASTEXITCODE -ne 0) { New-Item -ItemType File $bad -Force | Out-Null }
+  else { New-Item -ItemType File $flag -Force | Out-Null }
+} else {
+  for ($i = 0; ($i -lt 240) -and -not (Test-Path $flag) -and -not (Test-Path $bad); $i++) { Start-Sleep 5 }
+}
+if (-not (Test-Path $flag)) { "ABORT setup" | Out-File $L -Append -Encoding utf8; "ALL_DONE" | Out-File $L -Append -Encoding utf8; exit 1 }
+Set-Location $Repo
+"COMMIT $(git -C $Repo rev-parse --short HEAD)" | Out-File $L -Append -Encoding utf8
+$list = @()
+foreach ($ln in Get-Content $Jobs) {
+  if ($ln.Trim() -eq '' -or $ln.StartsWith('#')) { continue }
+  $p = $ln.Split('|')
+  if ($p[0] -ne $Stream) { continue }
+  $list += ,@($p[1], $p[2], @($p[3].Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)))
+}
+foreach ($j in $list) {
+  $a = @($j[1]) + $j[2] + @('--seed', '0', '--smoke_test', '--set', 'runtime.results_root=results_smoke')
+  & $PY @a *> "$Repo\logs\smoke_$($j[0]).log"
+  "SMOKE $($j[0]) EXIT $LASTEXITCODE" | Out-File $L -Append -Encoding utf8
+  if ($LASTEXITCODE -ne 0) { "ABORT smoke" | Out-File $L -Append -Encoding utf8; "ALL_DONE" | Out-File $L -Append -Encoding utf8; exit 1 }
+}
+foreach ($j in $list) {
+  $t0 = Get-Date
+  $a = @($j[1]) + $j[2]
+  & $PY @a *> "$Repo\logs\full_$($j[0]).log"
+  "FULL $($j[0]) EXIT $LASTEXITCODE min=$([int]((Get-Date)-$t0).TotalMinutes)" | Out-File $L -Append -Encoding utf8
+}
+"ALL_DONE $(Get-Date -Format s)" | Out-File $L -Append -Encoding utf8
