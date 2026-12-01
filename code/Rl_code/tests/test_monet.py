@@ -134,3 +134,24 @@ def test_oracle_wmmse_bound():
         assert m["viol_rate"] == 0.0
         r[bf] = m["R_bar"]
     assert r["wmmse"] >= r["mmse"] - 0.05, r
+
+
+def test_bsum_monet_model_and_run():
+    """BSUM-PDA trên MONET: (rho, g) dồn pha tái tạo đúng kênh ước lượng tại T bất kỳ; chạy không vi phạm."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base_line_code"))
+    from bsum_pda.policy import BSUMPDAPolicy
+    from envs.channel import channels, field_response
+    from evaluation import evaluate_point
+    cfg = _cfg("monet", bsum__solver="dykstra", bsum__S_max=50, bsum__M_max=2, bsum__slot_pda_iters=50)
+    dev = torch.device("cpu")
+    env = CovertMAEnv(cfg, n_envs=3, device="cpu", seed=0)
+    env.reset(seed=2, p_max_dBm=30.0)
+    pol = BSUMPDAPolicy(cfg, dev)
+    rho, g, mask = pol._model(env)
+    T = env.T + 0.3 * torch.rand_like(env.T)
+    h = channels(field_response(T, rho, mask), g)
+    e = env.est_model(T)
+    assert torch.allclose(h[:, 1:], e["Hc"], atol=1e-9) and torch.allclose(h[:, 0], e["h0"], atol=1e-9)
+    m = evaluate_point(cfg, BSUMPDAPolicy(cfg, dev), 30.0, 0.0, 2, dev)
+    assert m["viol_rate"] == 0.0 and m["R_bar"] > 0.0

@@ -22,10 +22,9 @@ class BSUMPDAPolicy:
     needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
 
     def __init__(self, cfg: dict, device) -> None:
-        if (cfg.get("monet") or {}).get("enabled", False):
-            # BSUM tự dựng kênh từ rho_hat/g_hat theo episode (không có AoD warden theo slot, gốc ở tâm,
-            # cận Prop. 2.2) -> chưa chuyển sang MONET; theo kế hoạch đây là baseline cắt đầu tiên khi trễ lịch
-            raise NotImplementedError("BSUM-PDA chưa hỗ trợ monet.enabled=true")
+        # MONET (2026-12-01): kênh ước lượng lấy từ env.est_model (AoD warden theo block, gốc tọa độ ở tâm);
+        # ràng buộc covert của Mao vẫn KHÔNG robust (h0_hat), môi trường áp chi robust Cor. 2.3 như mọi baseline.
+        self.monet = bool((cfg.get("monet") or {}).get("enabled", False))
         c = cfg.get("bsum", {})
         self.rho0 = float(c.get("pda_penalty_init", 0.05))
         self.kappa = float(c.get("pda_kappa", 1.1))
@@ -44,11 +43,28 @@ class BSUMPDAPolicy:
         self.T_star, self.W = None, None
 
     # -------------------------------------------------------------- kênh ước lượng (AP biết)
-    @staticmethod
-    def _est(env, T):
+    def _est(self, env, T):
+        if self.monet:
+            e = env.est_model(T)
+            return e["Hc"], e["h0"]
         b = env.block_idx
         h = channels(field_response(T, env.geo.rho_hat, env.geo.path_mask), env.blocks.g_hat[:, b])
         return h[:, 1:], h[:, 0]                                         # Hc [B,K,N], h0 [B,N]
+
+    def _model(self, env):
+        """(rho, g, mask) sao cho channels(field_response(T, rho, mask), g) = kênh ước lượng tại T.
+
+        MONET: kênh dùng T - c (c = tâm vùng, est_model). F(T - c) = F(T) * exp(-j 2pi c^T rho) theo từng path
+        -> dồn hệ số pha exp(+j 2pi c^T rho) vào g (h = F^H g), SCA của Mao dùng nguyên vẹn.
+        """
+        b, mask = env.block_idx, env.geo.path_mask
+        if not self.monet:
+            return env.geo.rho_hat, env.blocks.g_hat[:, b], mask
+        e = env.est_model(env.T)
+        rho = e["rho"]
+        c = torch.full((env.B, 1, 2), 0.5 * env.A, dtype=torch.float64, device=env.device)
+        shift = field_response(c, rho, mask)[..., 0]                    # [B,K+1,L] = mask exp(j 2pi c^T rho)
+        return rho, e["g_hat"] * shift, mask
 
     def _rate(self, Hc, W):
         return torch.log2(1.0 + sinr(Hc, W)).sum(-1)
@@ -64,8 +80,7 @@ class BSUMPDAPolicy:
         Hc, h0 = self._est(env, T)
         W = zf_covert_init(Hc, h0, env.p_max, env.p_th)
         prev = self._rate(Hc, W)
-        b = env.block_idx
-        rho, g, mask = env.geo.rho_hat, env.blocks.g_hat[:, b], env.geo.path_mask
+        rho, g, mask = self._model(env)
         for _ in range(self.M_max):
             W = self._pda(env, Hc, h0, W, self.S_max)
             if env.antenna_mode != "fpa":

@@ -266,7 +266,7 @@ class CovertMAEnv:
             G0 = gamma0(h[:, 0], F[:, 0], eps_g)
         return {"F": F, "Hc": Hc, "H": H, "h0": h[:, 0], "F0": F[:, 0], "Sigma_k": Sig,
                 "eps_g": eps_g, "eps_rho": eps_rho, "Tc": Tc, "g_hat": g, "g0_norm": g0n,
-                "G0": G0, "mu_ref": mu_reference(H, G0)}
+                "G0": G0, "mu_ref": mu_reference(H, G0), "rho": rho}
 
     def chi_rescale(self, W0: torch.Tensor, est: dict, p: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """chi theo Cor. 2.3 (MONET, chi_mode aod) hoặc Corollary 1 bản hội nghị."""
