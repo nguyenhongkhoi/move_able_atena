@@ -1,0 +1,11 @@
+{
+  "_note": "Phan A (2026-12-01): baseline sweep N = 4, 8, 10 tren busan bang CPU (GPU de cho agent). Khong BSUM (qua nang).",
+  "name": "bN",
+  "experiment": "monet",
+  "results_root": "results_Nsweep",
+  "seeds": [0],
+  "common_set": {"eval.final_sweeps": ["p_max"], "runtime.device": "cpu"},
+  "grid": {"system.N": [4, 8, 10]},
+  "algos": ["gs_full", "fpa_wmmse", "gs_full_confdesign", "fpa_wmmse_conf", "pga_hold_conf", "hung_ppo_orig", "pga_oracle_best"],
+  "machines": {"busan": 10}
+}

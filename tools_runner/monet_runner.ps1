@@ -1,4 +1,4 @@
-param([string]$Repo, [string]$Jobs, [string]$Stream, [string]$Tag, [switch]$Setup, [switch]$Pip, [long]$Affinity = 0)
+param([string]$Repo, [string]$Jobs, [string]$Stream, [string]$Tag, [switch]$Setup, [switch]$Pip, [long]$Affinity = 0, [int]$Threads = 0)
 # Jobs file: one job per line "stream|name|script|arg1 arg2 ..." ; lines starting with # ignored
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -6,6 +6,8 @@ $W = 'D:\workspaceq'
 $PY = "$W\venv\Scripts\python.exe"
 $env:TEMP = "$W\.tmp"; $env:TMP = "$W\.tmp"; $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
 $env:PIP_CACHE_DIR = "$W\.cache\pip"
+# Threads > 0: gioi han so luong torch/OpenMP moi tien trinh (chay nhieu job CPU song song khong tranh nhau)
+if ($Threads -gt 0) { $env:OMP_NUM_THREADS = "$Threads"; $env:MKL_NUM_THREADS = "$Threads" }
 New-Item -ItemType Directory -Force "$W\logs", "$W\.tmp" | Out-Null
 $L = "$W\logs\$($Tag)_$Stream.log"
 $flag = "$W\logs\$($Tag).ready"

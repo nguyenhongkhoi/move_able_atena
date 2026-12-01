@@ -1,0 +1,11 @@
+{
+  "_note": "Phan B (2026-12-01): luoi P_J buoc 5 dB cho baseline nhe (N = 6) tren busan bang CPU.",
+  "name": "bPJ",
+  "experiment": "monet",
+  "results_root": "results_PJdense",
+  "seeds": [0],
+  "common_set": {"eval.final_sweeps": ["P_J"], "sweeps.P_J_dBm_values": [-10, -5, 0, 5, 10, 15, 20, 25, 30], "runtime.device": "cpu"},
+  "grid": {},
+  "algos": ["gs_full", "fpa_wmmse", "pga_hold", "gs_full_confdesign", "fpa_wmmse_conf", "pga_hold_conf", "gs_full_nullF0"],
+  "machines": {"busan": 6}
+}
