@@ -56,8 +56,26 @@ phiên (có thể đã mất) — viết lại theo mẫu nếu cần. Dừng ru
 **Đã dừng/bỏ:** 3 run G1 trên môi trường hội nghị (qppo/hybrid/mlp_matched, experiment default) — người dùng bảo
 bỏ, chỉ chạy MONET. Các thư mục run dở trong `results\` (không có summary.csv) bỏ qua.
 
+### 0.5b Kết quả s0 (TẤT CẢ ĐÃ XONG, kiểm 2026-12-01 13:27) [summary.csv trên máy chạy; R̄ @30 dBm, 200 ep]
+| Thuật toán | R̄ | viol | χ | train |
+|---|---|---|---|---|
+| qppo (VQC đầy đủ) | 17.48 | 0 | 0.966 | 2.1 h (4060 Ti) |
+| qppo_hybrid | 17.47 | 0 | 0.970 | 2.0 h |
+| ppo_mlp_matched | 17.46 | 0 | 0.967 | 3.8 h (3060) |
+| lagppo MLP 256 (default) | 17.37 | 0 | 0.964 | 3.8 h |
+| gs_full (không học) | 17.24 | 0 | 0.965 | — |
+| gs_full_passive (monet_pmax, v_w=0) | 17.35 | 0 | 0.972 | — |
+| pga_oracle | 16.76 | 0 | 1.00 | — |
+| fpa_wmmse | 12.31 | 0 | 0.751 | — |
+| gs_full_nullF0 | 10.45 | 0 | 0.463 | — |
+| gs_full_confdesign | 8.95 (raw 20.07) | 0.548 | 1.00 | — |
+| hung_ppo / hung_td3 | 0.22 / 0.17 | 0 | 0.24 / 0.04 | — |
+- eval_log (32 ep đầu, nhiều mức p_max) của cả 4 agent PHẲNG: it0 ≈ 7.62 → it150 7.61–7.71, dao động ±0.05.
+- 4 agent chênh nhau ≤ 0.11, hơn gs_full 0.13–0.24 → 1 seed, dưới ngưỡng 0.3 → chưa kết luận.
+- G1: VQC ngang MLP (không cần lùi về hybrid), nhưng RL gần như không học thêm (giống bài hội nghị: gs_full ≈ E8).
+
 ### 0.6 Chưa làm (theo thứ tự)
-1. Khi 4 agent s0 xong: so đường học (eval_log) → quyết định G1 (VQC đủ / lùi về hybrid). Kéo về scratchpad, đọc, xóa.
+1. ~~So đường học 4 agent s0~~ XONG (mục 0.5b). Chờ người dùng quyết định hướng G1.
 2. Seed 1, 2 cho 4 biến thể (8 run) khi có máy: 5060 Ti đang chạy run fashion của người dùng (repo full_quantum,
    không đụng); 4090 không SSH được (23:00 ngày 30/11) → báo người dùng kiểm Radmin/máy.
 3. Hung-PPO / Hung-TD3 trên MONET (`code/base_line_code/hung_ppo/run.py`, `hung_td3/train.py` + `--experiment monet`).
