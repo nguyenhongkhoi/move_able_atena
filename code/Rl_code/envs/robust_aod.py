@@ -59,10 +59,11 @@ def theta_bound(W: torch.Tensor, F0: torch.Tensor, Tc: torch.Tensor, eps_rho: to
     wn = _row_norms(W)                                                   # [B,N]
     sL = math.sqrt(L0)
     F0 = F0[:, :L0]                                                      # chỉ L0 path thật
-    t1 = torch.sqrt(L0 * (c ** 2).sum(-1)) * spec_norm(W)
+    # vector_norm giữ gradient hữu hạn khi các hệ số bằng 0.
+    t1 = sL * torch.linalg.vector_norm(c, dim=-1) * spec_norm(W)
     t2 = sL * (c * wn).sum(-1)
     Ax, Ay = gtilde_W(F0, Tc, W)
-    fro = torch.sqrt((Ax.abs() ** 2).sum(dim=(-1, -2)) + (Ay.abs() ** 2).sum(dim=(-1, -2)))
+    fro = torch.linalg.vector_norm(torch.cat((Ax, Ay), dim=-1), dim=(-2, -1))
     tn2 = (Tc ** 2).sum(-1)                                              # ||t_n||^2
     t3 = K0 * eps_rho * fro + sL * 0.5 * (K0 * eps_rho) ** 2 * (tn2 * wn).sum(-1)
     return torch.minimum(torch.minimum(t1, t2), t3)

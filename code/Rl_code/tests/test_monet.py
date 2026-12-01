@@ -127,6 +127,23 @@ def test_conference_mode_untouched():
     assert math.isclose(float(env.mu_mmse(est, torch.zeros(3, dtype=torch.float64))[0]), float(est["mu_ref"][0]))
 
 
+def test_estimated_pga_moves_with_zero_aod_error():
+    """Sai số AoD bằng 0 vẫn phải giữ hướng PGA khi gain chưa biết chính xác."""
+    from envs.gradient import pga_target
+
+    cfg = _cfg("monet", monet__eps_a_max=0.0)
+    env = CovertMAEnv(cfg, n_envs=4, device="cpu", seed=0)
+    env.reset(seed=4, p_max_dBm=30.0)
+    est = env.estimates()
+    assert (est["eps_rho"] == 0).all()
+    assert (est["eps_g"] > 0).all()
+
+    pga = pga_target(env, env.T, iters=2)
+    assert torch.isfinite(pga["mag0"]).all()
+    assert (pga["mag0"].amax(dim=(1, 2)) > 0).all()
+    assert (pga["T_target"] - env.T).abs().amax() > 0
+
+
 def test_oracle_pga_has_finite_gradient_and_moves():
     """CSI hoàn hảo vẫn phải có gradient theo vị trí khi sai số AoD bằng 0."""
     from pga.policy import PGAPolicy, rate_and_W

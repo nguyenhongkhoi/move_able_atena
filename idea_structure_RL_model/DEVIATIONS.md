@@ -100,3 +100,7 @@ Xem toàn bộ các mục `[CHƯA RÕ]` trong `02_mdp_design.md`, `05_hyperparam
 ### Q5. Gradient của PGA perfect-CSI
 
 Khi dùng kênh thật, hệ số co beamformer được tính trực tiếp từ công suất rò rỉ thật. Nhánh này tránh truyền gradient qua các hạng sai số AoD bằng 0, vốn có thể làm đạo hàm của `sqrt(0)` không hữu hạn và khiến PGA đứng yên. Cả mục tiêu MMSE của PGA và các ứng viên WMMSE của oracle dùng cùng phép co chính xác. `pga_oracle_best` là tham chiếu perfect-CSI với tìm kiếm cục bộ và lưới hữu hạn.
+
+### Q6. Đích PGA với CSI ước lượng và sai số AoD bằng 0
+
+Tính các chuẩn Euclid và Frobenius trong cận AoD bằng `vector_norm` để gradient tại chuẩn bằng 0 hữu hạn. Giá trị cận, hạng bất định gain và cấu hình QPPO giữ nguyên. Test `test_estimated_pga_moves_with_zero_aod_error` kiểm tra đích PGA có dịch chuyển khi sai số AoD bằng 0 nhưng gain vẫn bất định.
