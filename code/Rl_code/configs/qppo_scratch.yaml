@@ -1,0 +1,14 @@
+# MONET (2026-12-01): RL "lam tu dau" - KHONG co dan duong PGA.
+#   Action vi tri = displacement (Delta_n = Dmax/sqrt2 * a_n, Eq. (29) ban thao), state KHONG co gradient / dich PGA.
+#   Van giu WMMSE + a_mu + chi (thiet ke de xuat cua bai); actor + critic VQC nhu qppo.
+#   So voi qppo: tach duoc phan dong gop cua PGA-guidance vs phan RL tu hoc.
+#   python code/Rl_code/train.py --config code/Rl_code/configs/qppo_scratch.yaml --experiment monet --seed 0
+_base_: qppo.yaml
+
+algo: qppo_scratch
+
+env:
+  interface_overrides:
+    pos_action: displacement
+  obs_grad: false
+  obs_target: false

@@ -1,0 +1,16 @@
+# MONET (2026-12-01): RL duoc trao nhieu quyen hon (de xuat cua AI, chua duyet chinh thuc).
+#   1) Xuat phat dung bang luat khong-RL gs_full: beta_n bias 2.5 -> tanh ~ 0.987 -> beta ~ 0.99
+#      (qppo cu: bias 1.1 -> beta ~ 0.9, xuat phat KEM hon gs_full).
+#      => RL bat dau tu luat tot nhat da biet va chi phai hoc phan "lech khoi PGA".
+#   2) Residual vi tri c = 1.0 (cu 0.25): RL duoc di lech toi +-Dmax khoi dich PGA, khong bi khoa sat PGA.
+#   Giu nguyen moi thu khac (VQC actor + critic, lr, n_iters 150) de so cong bang voi qppo.
+#   python code/Rl_code/train.py --config code/Rl_code/configs/qppo_boost.yaml --experiment monet --seed 0
+_base_: qppo.yaml
+
+algo: qppo_boost
+
+env:
+  pos_residual_scale: 1.0
+
+network:
+  pos_beta_bias_init: 2.5
