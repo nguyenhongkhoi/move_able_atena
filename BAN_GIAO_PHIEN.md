@@ -1,8 +1,78 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~21:30, phiên MONET; mục 1–9 = bài hội nghị cũ)
+# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~21:45, phiên MONET; mục 1–9 = bài hội nghị cũ)
 
 > **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
 > Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
 > P1–P18 bài hội nghị) → `GHI_CHU_KET_QUA.txt` (số liệu bài hội nghị).
+
+---
+
+## ★ DÀNH CHO AI TIẾP QUẢN (Codex / phiên mới) — ĐỌC HẾT MỤC NÀY TRƯỚC KHI LÀM GÌ (cập nhật 2026-12-01 ~21:45)
+
+### A. Luật cứng (vi phạm = phá việc của người dùng)
+1. **KHÔNG kill / dừng bất kỳ tiến trình nào** trên máy chạy nếu người dùng không bảo. Nếu được bảo: chỉ dừng theo đúng PID
+   launcher trong bảng C (kiểm command line có `monet_runner.ps1` trước), dùng `taskkill /T /F /PID <pid>`.
+   CẤM `Stop-Process -Name python`, cấm kill theo tên. Các máy DÙNG CHUNG với người khác.
+2. **KHÔNG sửa code trên máy chạy.** Sửa ở máy code `d:\data_system\move_able_atena` → commit → push branch `quantum-ppo` →
+   máy chạy `git pull`. Đang có run dùng các repo trên máy chạy: KHÔNG pull/checkout/xóa trong repo có run đang chạy
+   trừ khi biết chắc (Python đã nạp module thì pull không làm hỏng run, nhưng đừng xóa file / đổi branch).
+3. **KHÔNG xóa / ghi đè thư mục kết quả** (`results*`) trên máy chạy. `evaluate.py` GHI ĐÈ run gốc nếu không có `--out`.
+4. **KHÔNG đụng** venv chung của máy, Anaconda, PATH, watchdog (`RunnerWatchdog*`, WMI `RunnerGuard`), tường lửa
+   (`sshd-radmin`, `runner-isolate-in`), Radmin, sshd. Chỉ làm việc trong `D:\workspaceq`.
+5. **Git:** commit đứng tên người dùng, KHÔNG thêm dòng attribution AI (Co-Authored-By...). Repo PUBLIC: không commit IP, user,
+   key, bản thảo bài (`paper_monet_draft/` đã bị loại bằng `.git/info/exclude`).
+6. Máy code (máy này) KHÔNG train/chạy thí nghiệm; chỉ viết code + `py_compile`. Không có PyYAML ở Python máy code.
+7. Báo số luôn kèm nguồn ([CSV]/[LOG]); số giữa run (eval_log) KHÔNG so với số cuối (summary.csv @30 dBm, 200 ep).
+8. Sửa file `.ps1`: chỉ ASCII; viết bằng công cụ ghi file, KHÔNG qua chuỗi Python/heredoc có `\` (đã hỏng nhiều lần).
+   Trong bash, `"\\$VAR"` KHÔNG mở rộng biến → dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Lệnh EncodedCommand dài > ~8k ký tự
+   bị cmd cắt (busan, 3060, 4060 Ti dùng cmd làm shell SSH) → scp file .ps1 rồi `-File`.
+
+### B. Truy cập máy chạy (SSH qua Radmin, key `~/.ssh/run4090_ed25519`, KHÔNG in/chép key)
+**User@IP từng máy: file `HUONG_DAN_SSH.local.md` ở gốc dự án (KHÔNG commit — repo public).**
+| Máy | Ghi chú |
+|---|---|
+| RTX 4090 busan (Ryzen 7950X 32 luồng) | dùng chung; người dùng cho phép tối đa **20 worker**, BelowNormal |
+| RTX 3060 (i9-14900KF) | máy lab dùng chung |
+| RTX 4060 Ti (i7-12700K 20 luồng) | người dùng bảo max công suất; có job CPU của người khác (run_quantum.py, Anaconda) — KHÔNG đụng |
+| RTX 4090 netlab | KHÔNG dùng: venv là torch CPU, không vào được pypi, đang chạy qconv của người dùng |
+| RTX 5060 Ti | KHÔNG dùng: đang chạy qconv/train.py của người dùng |
+Mẫu lệnh: `ssh -i ~/.ssh/run4090_ed25519 -o BatchMode=yes -o ConnectTimeout=20 <user@ip> "powershell -NoProfile -NonInteractive -EncodedCommand <base64 UTF-16LE>"`.
+Python trên máy chạy: LUÔN full path `D:\workspaceq\venv\Scripts\python.exe` (`python` trơn = Anaconda của người khác).
+Giờ busan lệch +2 h so với giờ VN (log busan ghi 20:51 = 18:51 VN).
+
+### C. Run ĐANG CHẠY (khởi chạy 2026-12-01; code commit 2020b5c trở lên — mô hình MỚI: warden đứng yên, jam lúc train)
+Launcher: `D:\workspaceq\_setup\monet_runner.ps1` (bản gốc trong repo `tools_runner/monet_runner.ps1`). Mỗi luồng (stream) chạy lần lượt
+các job của nó; log luồng ở `D:\workspaceq\logs\<tag>_<stream>.log` với các dòng `PYTEST EXIT`, `SMOKE <job> EXIT`,
+`FULL <job> EXIT <code> min=<phút>`, `ALL_DONE`. Log python từng job: `<repo>\logs\full_<job>.log` (bị đệm, thường trống tới khi xong).
+Kết quả: `<repo>\<results_root>\<algo_tag>\<run_id>\summary.csv` (+ eval_sweep.csv, eval_log.csv, train_log.csv cho agent).
+
+| Máy | Repo | results_root | Tag / luồng | PID launcher | Job | Dự kiến xong (giờ VN) |
+|---|---|---|---|---|---|---|
+| busan | `D:\workspaceq\move_able_atena` | results_static | sbusan A/B/C/D | 16552 / 33448 / 22360 / 22276 | 4 agent train GPU: qppo, qppo_hybrid, ppo_mlp_matched, lagppo_mlp (configs/default.yaml). Affinity 0xFFFF | ~23:15–23:45 |
+| busan | như trên | results_Nsweep | bN A–J | 33928, 23928, 36652, 31852, 33432, 37952, 11508, 27496, 32808, 37540 | 21 baseline sweep N∈{4,8,10} trên **CPU** (file job `D:\workspaceq\_setup\bN_busan.txt` = `tools_runner/jobs/bN_busan.txt`) | vài giờ |
+| busan | như trên | results_PJdense | bPJ A–F | 12120, 23508, 34176, 17396, 724, 16324 | 7 baseline lưới P_J −10..30 bước 5 dB, N=6, **CPU** (`bPJ_busan.txt`) | 1–2 h |
+| 3060 | `D:\workspaceq\move_able_atena_monet` | results_static | s3060 A/B/C | 19688 / 692 / 28384 | bsum_pda_orig MA, bsum_pda_orig FPA, pga_oracle_best | ~23–01h |
+| 4060 Ti | `D:\workspaceq\move_able_atena_rl` | results_static | rlvar A/B/C/D | 35488 / 35056 / 29004 / 20516 | qppo_scratch, qppo_boost, lagppo_scratch, lagppo_boost (train GPU, affinity 20 luồng) | ~00–01h |
+ĐÃ XONG (không chạy lại): 4060 Ti repo `D:\workspaceq\move_able_atena` results_static: gs_full, gs_full_confdesign, fpa_wmmse_conf,
+pga_hold_conf, hung_ppo_orig, hung_td3_orig, gs_full_nullF0, fpa_wmmse, pga_hold (số ở mục 0.10).
+KHÔNG DÙNG cho bài: mọi thư mục `results\` (không có hậu tố) và run trước 2026-12-01 18:50 (mô hình warden di chuyển, không jam).
+
+### D. Cách theo dõi / lấy số (chỉ ĐỌC)
+- Xem tiến độ luồng: đọc `D:\workspaceq\logs\<tag>_<stream>.log` (dòng FULL/ALL_DONE).
+- Liệt kê số cuối: với mỗi repo, `Get-ChildItem <repo>\results_static -Recurse -Filter summary.csv` rồi `Import-Csv` lấy
+  algo_tag, R_bar, viol_rate, chi_mean (đã có sẵn kịch bản này trong lịch sử; viết lại ngắn là được).
+- Tiến độ agent: `train_log.csv` (số dòng = số iteration đã xong / 150) và `eval_log.csv` (R_bar giữa run, KHÔNG phải số cuối).
+- Chờ lâu: KHÔNG ngồi poll đồng bộ; nếu môi trường hỗ trợ thì chạy vòng kiểm tra nền thưa (vài phút / lần).
+- Kéo file về máy code: vào thư mục tạm, đọc xong XÓA; không kéo checkpoint .pt nếu chỉ cần số.
+- Muốn chạy thí nghiệm mới: xem `idea_structure_RL_model/THAM_SO_MONET.md` + `code/Rl_code/monet_plan.py` (plan JSON → file job).
+  Trước khi chạy: kiểm `nvidia-smi` và tiến trình của người khác; hỏi người dùng nếu máy không trống.
+
+### E. Việc tiếp theo (theo người dùng)
+1. Khi các run trên xong: lập bảng (agent vs baseline cũ vs ablation) @30 dBm, P_J 20; so 4 biến thể RL (scratch/boost) với
+   qppo gốc và gs_full (17.06). Trọng tâm bài: NHƯỢC ĐIỂM của mô hình cũ (viol), không cần ngưỡng "RL > gs_full".
+2. Vẽ hình sweep P_J (results_static + results_PJdense) và sweep N (results_Nsweep; N=6 lấy từ results_static).
+3. Sweep N cho AGENT: chỉ chạy SAU KHI người dùng chọn bản RL (gốc / scratch / boost) — plan `code/Rl_code/plans/monet_N_sweep.json`.
+4. Câu hỏi còn treo: "30 dBm" là p_max hay P_J; P_J đánh giá 20 dBm chưa chốt; c_a/c_g (biện minh CRB 3σ/2σ, M = 64 mẫu).
+5. Bản LaTeX Section 2 (warden đứng yên): `paper_monet_draft/main_monet.tex` (KHÔNG commit). Section 3+ chưa sửa theo Prop. 2.2.
 
 ---
 
