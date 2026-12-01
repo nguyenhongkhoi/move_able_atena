@@ -2,7 +2,7 @@
 
     python code/Rl_code/evaluate.py --run results/lagppo_ma/<run_id> [--sweeps p_max,mu_a] [--model best_model.pt]
 
-Ghi đè eval_sweep.csv + summary.csv của run, cập nhật leaderboard và hình.
+Ghi đè eval_sweep.csv + summary.csv của run (hoặc ghi vào thư mục mới với --out), cập nhật leaderboard và hình.
 Hỗ trợ trainer ppo (LagPPO / Hung-PPO / ablation) và td3 (Hung-TD3).
 """
 from __future__ import annotations
@@ -50,8 +50,21 @@ def main() -> None:
     ap.add_argument("--set", dest="overrides", action="append", default=[],
                     help="ghi đè config đã lưu, vd đánh giá run v3 bằng code v4: "
                          "--set env.interface_overrides.pos_action=grad_guided --set env.obs_target=false")
+    ap.add_argument("--out", default=None,
+                    help="(2026-12-01) ghi kết quả vào thư mục MỚI này thay vì ghi đè run gốc, vd đánh giá lưới "
+                         "P_J dày: --out results_static/qppo_ma/<run_id>_pj5 --sweeps P_J "
+                         "--set sweeps.P_J_dBm_values=[-10,-5,0,5,10,15,20,25,30]")
     args = ap.parse_args()
     run_dir = resolve_path(args.run)
+    out_dir = run_dir
+    if args.out:
+        import shutil
+        out_dir = resolve_path(args.out)
+        if (out_dir / "summary.csv").exists():
+            raise FileExistsError(f"{out_dir} đã có summary.csv — chọn --out khác")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if (run_dir / "meta.json").exists():
+            shutil.copy2(run_dir / "meta.json", out_dir / "meta.json")
     cfg = apply_overrides(load_config(run_dir / "config.yaml"), args.overrides)
     if args.device:
         set_by_dotted(cfg, "runtime.device", args.device)
@@ -72,8 +85,8 @@ def main() -> None:
         torch.save({"agent": ck["agent"]}, run_dir / "_eval_tmp.pt")
         model = "_eval_tmp.pt"
     policy = load_policy(cfg, run_dir, model, device)
-    run = RunDir(cfg, str(device), resume_dir=run_dir)
-    safe_print(f"Đánh giá lại {run_dir.name} với {model}, sweeps={cfg['eval']['final_sweeps']}")
+    run = RunDir(cfg, str(device), resume_dir=out_dir)
+    safe_print(f"Đánh giá lại {run_dir.name} với {model}, sweeps={cfg['eval']['final_sweeps']} -> {out_dir}")
     prev = run.meta.get("train_time_s", 0.0) or 0.0
     final_evaluation(cfg, policy, run, device, train_time_s=float(prev), extra={"model_used": model})
 

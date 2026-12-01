@@ -1,4 +1,4 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~18:55, phiên MONET; mục 1–9 = bài hội nghị cũ)
+# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~21:30, phiên MONET; mục 1–9 = bài hội nghị cũ)
 
 > **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
 > Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
@@ -137,6 +137,41 @@ rỗng; dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Heredoc bash làm hỏng 
   | 4060 Ti | s4060 B | hung_ppo_orig, hung_td3_orig, gs_full_nullF0, fpa_wmmse, pga_hold |
 - Người dùng: "máy nào trống thì nhảy vào; riêng busan limit 1/2 CPU".
 - Bản LaTeX Section 2 (warden đứng yên): `paper_monet_draft/main_monet.tex` (không commit; `.git/info/exclude`).
+
+### 0.10 Trạng thái cuối phiên 2026-12-01 (~21:30) + công cụ thí nghiệm
+**Kết quả mô hình mới (warden đứng yên, P_J đánh giá 20 dBm, seed 0, @30 dBm, 200 ep) [summary.csv, results_static]:**
+| Nhóm | Thuật toán | R̄ | viol | χ |
+|---|---|---|---|---|
+| Baseline cũ | fpa_wmmse_conf | 14.44 | 0.047 | 1.00 |
+| | gs_full_confdesign (pp bài hội nghị) | 12.54 | 0.326 | 1.00 |
+| | pga_hold_conf | 12.12 | 0.348 | 1.00 |
+| | hung_ppo_orig / hung_td3_orig | 0.07 / 0.004 | 0.931 / 0.998 | — |
+| Ablation (thiết kế mới) | gs_full | 17.06 | 0 | 0.991 |
+| | pga_hold | 17.00 | 0 | 0.992 |
+| | gs_full_nullF0 | 13.29 | 0 | 0.675 |
+| | fpa_wmmse | 12.91 | 0 | 0.788 |
+- Ở P_J = 20 dBm warden lộ (ε_a ≈ 0.013) nên thiết kế cũ vi phạm ÍT hơn mô hình cũ; fpa_wmmse_conf > fpa_wmmse (lề robust bị thiệt).
+  Trình bày bằng hình sweep P_J / ε_a (dữ liệu có sẵn trong eval_sweep.csv của mọi run monet).
+- Trọng tâm bài (tác giả): cho thấy NHƯỢC ĐIỂM của mô hình cũ; không cần ngưỡng "RL > gs_full".
+- **Đang chạy (chưa có số cuối):** busan 4 agent (qppo, qppo_hybrid, ppo_mlp_matched, lagppo MLP; ~it 85/150 lúc 21:00, dự kiến
+  xong ~23:15–23:45; eval_log giữa run PHẲNG 7.47→7.49–7.55); 3060 bsum_pda_orig MA/FPA + pga_oracle_best;
+  4060 Ti (repo `D:\workspaceq\move_able_atena_rl`, affinity 20 luồng, người dùng bảo max công suất) 4 biến thể RL:
+  `qppo_scratch` / `lagppo_scratch` (RL tự đi, không PGA: pos_action displacement, không obs grad/target) và
+  `qppo_boost` / `lagppo_boost` (β khởi tạo ≈ 0.99 = gs_full, residual 1.0 Δmax). Commit 39b9ce2. Dự kiến 3–4 h.
+- 4090 busan: người dùng cho dùng, **giới hạn 1/2 CPU** (affinity 0xFFFF, đã kiểm). Netlab, 5060 Ti: run qconv của người dùng.
+
+**Công cụ tùy chỉnh thí nghiệm (2026-12-01):**
+- `idea_structure_RL_model/THAM_SO_MONET.md`: bảng mọi tham số chỉnh được (khóa, mặc định, nguồn) + cách dùng.
+- `code/Rl_code/monet_plan.py` + `code/Rl_code/plans/*.json` (mẫu: `monet_N_sweep.json` N∈{4,8,10},
+  `monet_PJ_dense.json` lưới P_J bước 5 dB, `monet_CRB_sens.json` độ nhạy c_a): plan → file job theo máy
+  (`tools_runner/jobs/<plan>_<may>.txt`), chia tải tham lam. Chạy trên MÁY CODE (chỉ thư viện chuẩn).
+- `evaluate.py --out <dir>`: đánh giá lại run đã train với lưới sweep khác, KHÔNG ghi đè run gốc.
+- Launcher `tools_runner/monet_runner.ps1 -Repo -Jobs -Stream -Tag [-Setup] [-Pip] [-Affinity mask]`.
+
+**Kế hoạch tiếp (người dùng):** khi đợt này xong và kết quả khả thi → (1) cố định anten + user, thay đổi jam, vẽ hình
+(dữ liệu có sẵn; lưới dày hơn dùng plan PJ_dense / evaluate --out); (2) sweep N = 4, 6, 8, 10 (plan N_sweep, train agent
+riêng từng N). Câu hỏi còn treo: "30 dBm" là p_max hay P_J (người dùng chưa trả lời, bảo chạy nốt đã);
+c_a/c_g: có thể biện minh bằng CRB 3σ/2σ với M = 64 mẫu training (chưa kiểm cho mảng 2D).
 
 ### 0.6 Chưa làm (theo thứ tự)
 1. Khi BSUM gốc + pga_oracle_best xong: cập nhật bảng + báo cáo artifact.
