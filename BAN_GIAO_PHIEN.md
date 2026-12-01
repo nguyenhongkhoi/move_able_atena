@@ -1,4 +1,4 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~17:15, phiên MONET; mục 1–9 = bài hội nghị cũ)
+# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~18:55, phiên MONET; mục 1–9 = bài hội nghị cũ)
 
 > **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
 > Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
@@ -121,6 +121,22 @@ Dự kiến xong ~19–21h ngày 01/12. Launcher chung (bản trong repo `tools_
 -Tag t [-Setup] [-Pip]` (file job: `stream|tên|script|args`; ghi `D:\workspaceq\logs\<tag>_<stream>.log` các dòng
 SMOKE/FULL/ALL_DONE). **Bẫy đã gặp:** trong bash, `"\\$VAR"` thành `\$VAR` (không mở rộng) → đường dẫn hỏng, job list
 rỗng; dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Heredoc bash làm hỏng `\` trong LaTeX (đã sửa DEVIATIONS Q3).
+
+### 0.9 ĐỔI MÔ HÌNH 2026-12-01 ~18:30 — MỌI KẾT QUẢ TRƯỚC ĐÓ LÀ SAI BÀI TOÁN
+- Tác giả chốt: **warden đứng yên, active = chỉ jam pha training**; **phải jam lúc train** để agent học tránh active warden.
+  Code commit `2020b5c` (DEVIATIONS Q4): bỏ mô hình di chuyển + sweep v_w; train rút P_J ~ U[-10, 30] dBm; đánh giá P_J = 20 dBm
+  [CHƯA CHỐT]. Memory `monet-static-active-warden`.
+- Các run mục 0.5b / 0.8 (v_w = 1, không jam) **không dùng cho bài**; các run đang chạy lúc đó đã bị dừng theo PID (18:2x).
+- **Chạy lại toàn bộ seed 0 từ 18:50, kết quả ở `results_static\`** (launcher `monet_runner.ps1 -Affinity`, log
+  `D:\workspaceq\logs\<tag>_<stream>.log`):
+  | Máy | Tag | Việc |
+  |---|---|---|
+  | 4090 busan (`D:\workspaceq\move_able_atena`, clone mới, affinity 0xFFFF = 16/32 luồng theo ý người dùng) | sbusan A–D | 4 agent: qppo, qppo_hybrid, ppo_mlp_matched, default (MLP 256) |
+  | 3060 (`move_able_atena_monet`) | s3060 A–C | bsum_pda_orig MA, bsum_pda_orig FPA, pga_oracle_best |
+  | 4060 Ti (`move_able_atena`, affinity 0xFFFF) | s4060 A | gs_full, gs_full_confdesign, fpa_wmmse_conf, pga_hold_conf |
+  | 4060 Ti | s4060 B | hung_ppo_orig, hung_td3_orig, gs_full_nullF0, fpa_wmmse, pga_hold |
+- Người dùng: "máy nào trống thì nhảy vào; riêng busan limit 1/2 CPU".
+- Bản LaTeX Section 2 (warden đứng yên): `paper_monet_draft/main_monet.tex` (không commit; `.git/info/exclude`).
 
 ### 0.6 Chưa làm (theo thứ tự)
 1. Khi BSUM gốc + pga_oracle_best xong: cập nhật bảng + báo cáo artifact.

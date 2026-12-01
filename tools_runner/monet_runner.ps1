@@ -1,4 +1,4 @@
-param([string]$Repo, [string]$Jobs, [string]$Stream, [string]$Tag, [switch]$Setup, [switch]$Pip)
+param([string]$Repo, [string]$Jobs, [string]$Stream, [string]$Tag, [switch]$Setup, [switch]$Pip, [long]$Affinity = 0)
 # Jobs file: one job per line "stream|name|script|arg1 arg2 ..." ; lines starting with # ignored
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -11,12 +11,14 @@ $L = "$W\logs\$($Tag)_$Stream.log"
 $flag = "$W\logs\$($Tag).ready"
 $bad = "$W\logs\$($Tag).fail"
 try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
+# Affinity (vd 0xFFFF = 16 luong dau): tien trinh con (python) ke thua tu launcher
+if ($Affinity -ne 0) { try { (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$Affinity } catch {} }
 "START $(Get-Date -Format s) PID=$PID" | Out-File $L -Encoding utf8
 if ($Setup) {
   Remove-Item $flag, $bad -ErrorAction SilentlyContinue
   if (-not (Test-Path "$Repo\.git")) { git clone -q -b quantum-ppo https://github.com/nguyenhongkhoi/move_able_atena.git $Repo *>> $L }
   else { git -C $Repo fetch -q origin; git -C $Repo checkout -q quantum-ppo; git -C $Repo pull -q }
-  if ($Pip) { & $PY -m pip install -q pyyaml pytest *>> $L; "PIP EXIT $LASTEXITCODE" | Out-File $L -Append -Encoding utf8 }
+  if ($Pip) { & $PY -m pip install -q pyyaml pytest tqdm cvxpy *>> $L; "PIP EXIT $LASTEXITCODE" | Out-File $L -Append -Encoding utf8 }
   Set-Location $Repo
   New-Item -ItemType Directory -Force "$Repo\logs" | Out-Null
   & $PY -m pytest -q code/Rl_code/tests/test_monet.py *> "$Repo\logs\pytest_$Tag.log"
