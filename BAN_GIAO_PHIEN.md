@@ -231,6 +231,18 @@ rỗng; dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Heredoc bash làm hỏng 
   `qppo_boost` / `lagppo_boost` (β khởi tạo ≈ 0.99 = gs_full, residual 1.0 Δmax). Commit 39b9ce2. Dự kiến 3–4 h.
 - 4090 busan: người dùng cho dùng, **giới hạn 1/2 CPU** (affinity 0xFFFF, đã kiểm). Netlab, 5060 Ti: run qconv của người dùng.
 
+**Kết quả busan CPU (xong 2026-12-01 ~22h) [summary.csv / eval_sweep.csv trên busan]:**
+- Sweep N (@30 dBm, P_J 20, results_Nsweep; N=6 xem bảng trên). R̄ (viol):
+  | N | gs_full mới | fpa_wmmse mới | pga_oracle_best | gs_full_confdesign cũ | pga_hold_conf cũ | fpa_wmmse_conf cũ | hung_ppo_orig |
+  |---|---|---|---|---|---|---|---|
+  | 4 | **8.61** (0) | 9.38 (0) | 12.44 (0) | 11.95 (0.278) | 12.06 (0.265) | **11.20 (0.008)** | 0.06 (0.947) |
+  | 8 | 18.73 (0) | 15.20 (0) | 19.39 (0) | 12.31 (0.377) | 12.72 (0.361) | 15.78 (0.089) | 0.09 (0.835) |
+  | 10 | 19.38 (0) | 16.85 (0) | 20.92 (0) | 12.41 (0.391) | 12.94 (0.372) | 16.43 (0.116) | 0.04 (0.977) |
+  N=4 < K+3L0=6: thiết kế mới bị χ co mạnh → THUA thiết kế cũ (fpa_wmmse_conf 11.20 gần như không vi phạm). N≥6 thiết kế mới thắng rõ.
+- Lưới P_J (N=6, @30 dBm, results_PJdense), P_J = -10..30 bước 5: thiết kế cũ (gs_full_confdesign, pga_hold_conf) vi phạm ~0.50
+  khi P_J ≤ 15 dBm, 0.33 @20, 0.12 @25, 0.02 @30; gs_full mới viol 0, R̄ 17.2 → 14.0 @30 dBm. Ở P_J 25–30 thiết kế cũ có R̄
+  ngang/hơn mới (15.1/14.4 so với 15.9/14.0). fpa_wmmse_conf viol 0.16 khi P_J ≤ 15.
+
 **Công cụ tùy chỉnh thí nghiệm (2026-12-01):**
 - `idea_structure_RL_model/THAM_SO_MONET.md`: bảng mọi tham số chỉnh được (khóa, mặc định, nguồn) + cách dùng.
 - `code/Rl_code/monet_plan.py` + `code/Rl_code/plans/*.json` (mẫu: `monet_N_sweep.json` N∈{4,8,10},
