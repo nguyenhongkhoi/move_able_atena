@@ -216,6 +216,7 @@ rỗng; dùng `B='\'` rồi `D:${B}workspaceq${B}...`. Heredoc bash làm hỏng 
 | | gs_full_confdesign (pp bài hội nghị) | 12.54 | 0.326 | 1.00 |
 | | pga_hold_conf | 12.12 | 0.348 | 1.00 |
 | | hung_ppo_orig / hung_td3_orig | 0.07 / 0.004 | 0.931 / 0.998 | — |
+| | bsum_pda_orig FPA (Mao gốc, anten cố định) | 6.41 | 0.587 | 1.00 |
 | Ablation (thiết kế mới) | gs_full | 17.06 | 0 | 0.991 |
 | | pga_hold | 17.00 | 0 | 0.992 |
 | | gs_full_nullF0 | 13.29 | 0 | 0.675 |
