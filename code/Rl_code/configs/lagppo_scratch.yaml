@@ -1,0 +1,7 @@
+# MONET (2026-12-01): ban MLP 256 cua qppo_scratch (RL lam tu dau, khong PGA) - so VQC vs MLP.
+_base_: qppo_scratch.yaml
+
+algo: lagppo_scratch
+
+network:
+  type: mlp

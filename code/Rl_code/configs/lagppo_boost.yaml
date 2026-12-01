@@ -1,0 +1,7 @@
+# MONET (2026-12-01): ban MLP 256 cua qppo_boost (beta ~ gs_full, residual 1.0) - so VQC vs MLP.
+_base_: qppo_boost.yaml
+
+algo: lagppo_boost
+
+network:
+  type: mlp
