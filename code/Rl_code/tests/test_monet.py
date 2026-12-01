@@ -129,7 +129,8 @@ def test_oracle_wmmse_bound():
     r = {}
     for bf in ("mmse", "wmmse"):
         set_by_dotted(cfg, "pga.oracle_bf", bf)
-        m = evaluate_point(cfg, PGAPolicy(cfg, "cpu"), 30.0, 0.0, 2, "cpu")
+        dev = torch.device("cpu")
+        m = evaluate_point(cfg, PGAPolicy(cfg, dev), 30.0, 0.0, 2, dev)
         assert m["viol_rate"] == 0.0
         r[bf] = m["R_bar"]
     assert r["wmmse"] >= r["mmse"] - 0.05, r
