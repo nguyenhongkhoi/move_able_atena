@@ -1,0 +1,16 @@
+{
+  "seed": 0,
+  "algo": "bsum_pda_orig",
+  "algo_tag": "bsum_pda_orig_fpa",
+  "start_time": "2026-12-01T18:51:59",
+  "end_time": "2026-12-01T21:35:33",
+  "python": "3.12.8",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 3060",
+  "git_commit": "2020b5c9e88e8b1c4b0d3a936fbc172190229391",
+  "smoke_test": false,
+  "total_time_s": 9813.16534279997
+}

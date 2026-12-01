@@ -1,0 +1,21 @@
+{
+  "seed": 0,
+  "algo": "lagppo_scratch",
+  "algo_tag": "lagppo_scratch_ma",
+  "start_time": "2026-12-01T20:57:40",
+  "end_time": "2026-12-01T23:28:55",
+  "python": "3.11.7",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.4.6",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4060 Ti",
+  "git_commit": "39b9ce225f1bfa58fc5a91618c85bfb57b66e88b",
+  "smoke_test": false,
+  "net_type": "mlp",
+  "actor_params": 104730,
+  "critic_params": 101633,
+  "n_critics": 2,
+  "train_time_s": 6791.4668324003,
+  "model_used": "best_model.pt"
+}

@@ -1,0 +1,16 @@
+{
+  "seed": 0,
+  "algo": "pga_oracle_best",
+  "algo_tag": "pga_oracle_best_ma",
+  "start_time": "2026-12-02T02:06:10",
+  "end_time": "2026-12-02T02:11:24",
+  "python": "3.12.3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "git_commit": "034c7bd5de114ed2e32f687bbceecd617654bee0",
+  "smoke_test": false,
+  "total_time_s": 314.32733949999965
+}

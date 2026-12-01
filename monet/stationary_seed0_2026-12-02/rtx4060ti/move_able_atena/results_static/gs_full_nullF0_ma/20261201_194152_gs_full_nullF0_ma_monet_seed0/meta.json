@@ -1,0 +1,16 @@
+{
+  "seed": 0,
+  "algo": "gs_full_nullF0",
+  "algo_tag": "gs_full_nullF0_ma",
+  "start_time": "2026-12-01T19:41:52",
+  "end_time": "2026-12-01T20:19:35",
+  "python": "3.11.7",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.4.6",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4060 Ti",
+  "git_commit": "2020b5c9e88e8b1c4b0d3a936fbc172190229391",
+  "smoke_test": false,
+  "total_time_s": 2262.7612699000165
+}

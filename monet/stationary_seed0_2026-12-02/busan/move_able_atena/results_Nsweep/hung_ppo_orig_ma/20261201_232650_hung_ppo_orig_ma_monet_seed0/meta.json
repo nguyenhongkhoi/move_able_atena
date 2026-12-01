@@ -1,0 +1,21 @@
+{
+  "seed": 0,
+  "algo": "hung_ppo_orig",
+  "algo_tag": "hung_ppo_orig_ma",
+  "start_time": "2026-12-01T23:26:50",
+  "end_time": "2026-12-01T23:41:40",
+  "python": "3.12.3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cpu",
+  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "git_commit": "28f1cb06e0f7a864768279a7c36f7f9fb4fd035e",
+  "smoke_test": false,
+  "net_type": "mlp",
+  "actor_params": 103552,
+  "critic_params": 87297,
+  "n_critics": 1,
+  "train_time_s": 853.3513787999982,
+  "model_used": "best_model_unconstrained.pt"
+}

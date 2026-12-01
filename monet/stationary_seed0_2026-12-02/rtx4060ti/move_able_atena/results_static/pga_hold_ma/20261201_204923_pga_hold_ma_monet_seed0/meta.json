@@ -1,0 +1,16 @@
+{
+  "seed": 0,
+  "algo": "pga_hold",
+  "algo_tag": "pga_hold_ma",
+  "start_time": "2026-12-01T20:49:23",
+  "end_time": "2026-12-01T20:55:01",
+  "python": "3.11.7",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.4.6",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4060 Ti",
+  "git_commit": "2020b5c9e88e8b1c4b0d3a936fbc172190229391",
+  "smoke_test": false,
+  "total_time_s": 337.39361179992557
+}

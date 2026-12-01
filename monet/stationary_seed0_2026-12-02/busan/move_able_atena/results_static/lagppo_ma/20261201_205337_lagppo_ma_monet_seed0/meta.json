@@ -1,0 +1,21 @@
+{
+  "seed": 0,
+  "algo": "lagppo",
+  "algo_tag": "lagppo_ma",
+  "start_time": "2026-12-01T20:53:37",
+  "end_time": "2026-12-02T01:50:02",
+  "python": "3.12.3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "git_commit": "2020b5c9e88e8b1c4b0d3a936fbc172190229391",
+  "smoke_test": false,
+  "net_type": "mlp",
+  "actor_params": 114214,
+  "critic_params": 109569,
+  "n_critics": 2,
+  "train_time_s": 13308.760021499998,
+  "model_used": "best_model.pt"
+}
