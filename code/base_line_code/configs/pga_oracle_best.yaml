@@ -1,4 +1,4 @@
-# Can tham chieu CSI hoan hao (2026-12-01, ban 2): nhu pga_oracle_wmmse nhung moi slot, moi instance
+# Tham chieu CSI hoan hao: nhu pga_oracle_wmmse nhung moi slot, moi instance
 # thu luoi a_mu (mu_w = mu_ref 10^{span a_mu}) tren KENH THAT va giu W co rate THAT lon nhat (genie chon mu).
 # Ban mu co dinh (pga_oracle_wmmse) cho 16.997 < gs_full 17.24 vi phat leakage qua nang (chi = 1).
 _base_: pga_oracle_wmmse.yaml

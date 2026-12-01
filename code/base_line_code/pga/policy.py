@@ -5,7 +5,7 @@ Mỗi slot (chế độ every_slot) hoặc chỉ H slot đầu block (chế đ�
     G bước gradient ascent (autograd), gradient chuẩn hóa từng anten, bước eta,
     sau mỗi bước chiếu về ||t - t^{t-1}|| <= Delta_max và vào vùng M; môi trường repair d_min.
 - Không oracle: f, MMSE, chi dùng kênh ƯỚC LƯỢNG; môi trường tính MMSE + chi (rescale robust).
-- Oracle: f, MMSE, chi dùng kênh THẬT (rho thật, g thật, eps_g = 0) -> cận tham chiếu.
+- Oracle: f, MMSE, chi dùng kênh THẬT (rho thật, g thật) cho tham chiếu perfect-CSI.
 [CHƯA RÕ] G, eta, H, việc đưa chi vào hàm mục tiêu: theo đề xuất 06_baselines.md.
 """
 from __future__ import annotations
@@ -13,16 +13,21 @@ from __future__ import annotations
 import torch
 
 from envs.beamforming import mmse_precoder, sinr, wmmse
+from envs.covert import rescale_chi_exact
 from envs.positions import clip_displacement, move_and_repair, project_box
 
 
 def rate_and_W(env, T: torch.Tensor, oracle: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Sum rate (ước lượng hoặc thật) của MMSE + chi tại vị trí T — khả vi theo T.
-    MONET (2026-11-30): lấy kênh + Gamma0 + chi từ env (est_model / chi_rescale); bản hội nghị y hệt cũ."""
+    Kênh ước lượng dùng cận robust của env. Oracle dùng công suất rò rỉ thật."""
     est = env.est_model(T, oracle=oracle)
     a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
     W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
-    W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))
+    p_th = torch.full_like(env.p_max, env.p_th)
+    if oracle:
+        W = rescale_chi_exact(W0, est["h0"], p_th)
+    else:
+        W, _ = env.chi_rescale(W0, est, p_th)
     rate = torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
     return rate, W
 
@@ -42,7 +47,7 @@ def oracle_wmmse(env, T: torch.Tensor, a_mu_grid=(0.0,)) -> torch.Tensor:
         am = torch.full((env.B,), float(a), dtype=torch.float64, device=env.device)
         W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], env.mu_mmse(est, am), env.p_max,
                    env.wmmse_iters, env.bisection_steps, mu_rel=env.mu_rel(am))
-        W, _ = env.chi_rescale(W0, est, p_th)
+        W = rescale_chi_exact(W0, est["h0"], p_th)
         r = torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
         if best_W is None:
             best_W, best_r = W, r
@@ -63,7 +68,7 @@ class PGAPolicy:
         self.G = int(c.get("iters_per_slot", 10))
         self.step = float(c.get("step_lambda", 0.05))
         self.H = int(c.get("hold_move_slots_per_block", 5))
-        # oracle_bf (2026-12-01): mmse = bản cũ (MMSE một lần); wmmse = cận tham chiếu thật,
+        # oracle_bf (2026-12-01): mmse = bản cũ (MMSE một lần); wmmse = tham chiếu,
         # cùng beamformer với gs_full/agent (WMMSE + mu_rel MONET) nhưng trên kênh THẬT.
         self.oracle_bf = str(c.get("oracle_bf", "mmse"))
         assert self.oracle_bf in ("mmse", "wmmse"), self.oracle_bf

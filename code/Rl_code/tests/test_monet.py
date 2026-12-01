@@ -127,8 +127,33 @@ def test_conference_mode_untouched():
     assert math.isclose(float(env.mu_mmse(est, torch.zeros(3, dtype=torch.float64))[0]), float(est["mu_ref"][0]))
 
 
+def test_oracle_pga_has_finite_gradient_and_moves():
+    """CSI hoàn hảo vẫn phải có gradient theo vị trí khi sai số AoD bằng 0."""
+    from pga.policy import PGAPolicy, rate_and_W
+
+    cfg = _cfg("monet", pga__iters_per_slot=2, pga__oracle=True, pga__oracle_bf="wmmse")
+    dev = torch.device("cpu")
+    env = CovertMAEnv(cfg, n_envs=4, device=dev, seed=0)
+    env.skip_obs_features = True
+    obs = env.reset(seed=4, p_max_dBm=30.0)
+    initial = env.T.clone()
+    target = initial.clone().requires_grad_(True)
+
+    rate, _ = rate_and_W(env, target, oracle=True)
+    (grad,) = torch.autograd.grad(rate.sum(), target)
+    assert torch.isfinite(grad).all()
+    assert grad.abs().amax() > 0
+
+    with torch.no_grad():
+        control = PGAPolicy(cfg, dev).act(env, obs)
+        *_, info = env.step_controls(**control)
+    assert (env.T - initial).abs().amax() > 0
+    assert (info["eta_mov"] < 1).any()
+    assert not info["viol"].any()
+
+
 def test_oracle_wmmse_bound():
-    """Cận CSI hoàn hảo thật (PGA + WMMSE kênh thật): không vi phạm, và >= oracle MMSE cũ trên cùng kênh."""
+    """Kiểm tra tham chiếu WMMSE perfect-CSI trên cùng kênh với oracle MMSE."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base_line_code"))
     from evaluation import evaluate_point

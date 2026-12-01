@@ -36,6 +36,14 @@ def leakage_true(W: torch.Tensor, h0: torch.Tensor) -> torch.Tensor:
     return (torch.einsum("bnk,bn->bk", W.conj(), h0).abs() ** 2).sum(-1)
 
 
+def rescale_chi_exact(W0: torch.Tensor, h0: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
+    """Co beamformer theo công suất rò rỉ thật khi CSI hoàn hảo."""
+    leakage = leakage_true(W0, h0)
+    # Đặt sàn trước căn bậc hai để đạo hàm hữu hạn cả khi rò rỉ bằng 0.
+    chi = torch.sqrt(p) / torch.sqrt(torch.maximum(leakage, p).clamp_min(1e-300))
+    return W0 * chi[:, None, None].to(W0.dtype)
+
+
 def spectral_norm(A: torch.Tensor) -> torch.Tensor:
     """||A||_2 (giá trị kỳ dị lớn nhất), batched. Không dùng SVD (lỗi CUDA với ma trận hạng thấp, 2026-11-30)."""
     from .robust_aod import spec_norm
