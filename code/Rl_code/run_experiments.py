@@ -53,6 +53,9 @@ ALGOS: dict[str, dict] = {
                      modes=["ma"], learned=False, exps=EVAL_EXPS, pga_variant="hold"),
     "pga_oracle": dict(script=f"{BL}/pga_oracle/run.py", config=f"{BL}/configs/pga_oracle.yaml",
                        modes=["ma"], learned=False, exps=EVAL_EXPS),
+    # cận tham chiếu thật (2026-12-01): PGA + WMMSE trên kênh thật (cùng beamformer với gs_full)
+    "pga_oracle_wmmse": dict(script=f"{BL}/pga_oracle/run.py", config=f"{BL}/configs/pga_oracle_wmmse.yaml",
+                             modes=["ma"], learned=False, exps=EVAL_EXPS),
     # ablation không RL: vòng trong của agent (PGA + WMMSE + chi) với beta = 1, margin 0 (2026-11-07)
     "gs_full": dict(script=f"{BL}/gs_full/run.py", config=f"{BL}/configs/gs_full.yaml",
                     modes=["ma"], learned=False, exps=EVAL_EXPS),

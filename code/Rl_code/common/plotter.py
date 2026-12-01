@@ -50,6 +50,7 @@ STYLE = {
     "pga":        {"color": "#17becf", "marker": "P", "label": "PGA"},
     "pga_hold":   {"color": "#17becf", "marker": "X", "label": "PGA-hold"},
     "pga_oracle": {"color": "#555555", "marker": "*", "label": "PGA-oracle"},
+    "pga_oracle_wmmse": {"color": "#000000", "marker": "*", "label": "Perfect-CSI bound (PGA-WMMSE)"},
     "gs_full":    {"color": "#bcbd22", "marker": "h", "label": "PGA-WMMSE (w/o RL)"},
     "abl_no_rescale":  {"color": "#9467bd", "marker": "1", "label": "w/o rescaling"},
     "abl_no_margin":   {"color": "#8c564b", "marker": "2", "label": "w/o margin"},
@@ -76,9 +77,9 @@ def _style(algo: str, mode: str = "ma") -> dict:
     ls = "-"
     if mode == "fpa":
         ls = "--"
-    if algo == "pga_oracle":
+    if algo in ("pga_oracle", "pga_oracle_wmmse"):
         ls = ":"
-    prefix = "FPA-" if mode == "fpa" else ("MA-" if algo not in ("fpa_wmmse", "pga_oracle") else "")
+    prefix = "FPA-" if mode == "fpa" else ("MA-" if algo not in ("fpa_wmmse", "pga_oracle", "pga_oracle_wmmse") else "")
     if algo == "fpa_wmmse":
         prefix = "FPA-"
     s["label"] = prefix + s["label"]

@@ -1,0 +1,9 @@
+# B3' — Cận tham chiếu CSI hoàn hảo THẬT (2026-12-01): PGA mỗi slot + WMMSE + chi, tất cả trên KÊNH THẬT.
+# Cùng beamformer với gs_full / agent (WMMSE wmmse_iters vòng, mu_w = mu_ref, mu_rel MONET), chỉ khác là biết kênh thật.
+# Bản pga_oracle cũ dùng MMSE một lần -> ở MONET (sai số CSI nhỏ) thấp hơn gs_full, KHÔNG phải cận trên.
+_base_: pga_oracle.yaml
+algo: pga_oracle_wmmse
+pga:
+  mode: every_slot               # như gs_full: đi mọi slot
+  oracle: true
+  oracle_bf: wmmse

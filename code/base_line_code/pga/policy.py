@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import torch
 
-from envs.beamforming import mmse_precoder, sinr
+from envs.beamforming import mmse_precoder, sinr, wmmse
 from envs.positions import clip_displacement, move_and_repair, project_box
 
 
@@ -27,6 +27,19 @@ def rate_and_W(env, T: torch.Tensor, oracle: bool) -> tuple[torch.Tensor, torch.
     return rate, W
 
 
+def oracle_wmmse(env, T: torch.Tensor) -> torch.Tensor:
+    """WMMSE (cùng số vòng, mu_w = mu_ref, mu_rel như env.step_controls) + chi trên kênh THẬT tại T.
+
+    Kênh thật: Sigma_k = 0, eps_g = eps_rho = 0 -> chi đưa leakage thật đúng bằng p_th (không lề thừa).
+    """
+    est = env.est_model(T, oracle=True)
+    a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
+    W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], env.mu_mmse(est, a0), env.p_max,
+               env.wmmse_iters, env.bisection_steps, mu_rel=env.mu_rel(a0))
+    W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))
+    return W
+
+
 class PGAPolicy:
     needs_obs = False      # không đọc obs -> env bỏ qua đặc trưng gradient/đích PGA (v4)
 
@@ -37,6 +50,10 @@ class PGAPolicy:
         self.G = int(c.get("iters_per_slot", 10))
         self.step = float(c.get("step_lambda", 0.05))
         self.H = int(c.get("hold_move_slots_per_block", 5))
+        # oracle_bf (2026-12-01): mmse = bản cũ (MMSE một lần); wmmse = cận tham chiếu thật,
+        # cùng beamformer với gs_full/agent (WMMSE + mu_rel MONET) nhưng trên kênh THẬT.
+        self.oracle_bf = str(c.get("oracle_bf", "mmse"))
+        assert self.oracle_bf in ("mmse", "wmmse"), self.oracle_bf
 
     def _ascent(self, env) -> torch.Tensor:
         T0 = env.T.detach()
@@ -62,7 +79,10 @@ class PGAPolicy:
             # đoán trước vị trí sau repair (tất định) để tính W bằng kênh thật tại đúng vị trí đó
             T_new = env.T if T_target is None else move_and_repair(env.T, T_target, env.A, env.d_min,
                                                                    env.dmax, env.I_rep)[0]
-            _, W = rate_and_W(env, T_new, oracle=True)
+            if self.oracle_bf == "wmmse":
+                W = oracle_wmmse(env, T_new)
+            else:
+                _, W = rate_and_W(env, T_new, oracle=True)
             return {"T_raw": None if T_target is None else T_new, "W_fixed": W.detach(), "rescale": False}
         zeros = torch.zeros(env.B, dtype=torch.float64, device=env.device)
         return {"T_raw": T_target, "bf_mode": "mmse", "a_mu": zeros}

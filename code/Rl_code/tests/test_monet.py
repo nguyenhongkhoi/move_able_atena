@@ -117,3 +117,19 @@ def test_conference_mode_untouched():
     est = env.estimates()
     assert torch.equal(est["Tc"], env.T) and (est["eps_rho"] == 0).all()
     assert math.isclose(float(env.mu_mmse(est, torch.zeros(3, dtype=torch.float64))[0]), float(est["mu_ref"][0]))
+
+
+def test_oracle_wmmse_bound():
+    """Cận CSI hoàn hảo thật (PGA + WMMSE kênh thật): không vi phạm, và >= oracle MMSE cũ trên cùng kênh."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base_line_code"))
+    from evaluation import evaluate_point
+    from pga.policy import PGAPolicy
+    cfg = _cfg("monet", pga__iters_per_slot=2, pga__oracle=True)
+    r = {}
+    for bf in ("mmse", "wmmse"):
+        set_by_dotted(cfg, "pga.oracle_bf", bf)
+        m = evaluate_point(cfg, PGAPolicy(cfg, "cpu"), 30.0, 0.0, 2, "cpu")
+        assert m["viol_rate"] == 0.0
+        r[bf] = m["R_bar"]
+    assert r["wmmse"] >= r["mmse"] - 0.05, r
