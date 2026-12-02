@@ -37,6 +37,26 @@ def test_dims():
     assert obs.shape == (2, env.obs_dim) and torch.isfinite(obs).all()
 
 
+def test_fourier_networks_follow_the_monet_agent_interface():
+    from networks.factory import build_actor, build_critic, n_params
+
+    obs = torch.randn(3, 172)
+    cfg = {"type": "fourier", "log_std_init": -1.0}
+    actor = build_actor(172, 19, cfg)
+    critic = build_critic(172, cfg)
+    actor.set_bias(0, 1.1)
+    assert actor.mean[-1].bias[0].item() == pytest.approx(1.1)
+    assert actor.dist(obs).mean.shape == (3, 19)
+    assert critic(obs).shape == (3,)
+    (actor.mean_fn(obs).square().mean() + critic(obs).square().mean()).backward()
+    for enc in (actor.mean[0].enc, critic.features.enc):
+        assert torch.isfinite(enc.weight.grad).all() and torch.any(enc.weight.grad != 0)
+
+    qc_cfg = {**cfg, "type": "vqc"}
+    assert n_params(build_actor(172, 19, qc_cfg)) - n_params(actor) == 64
+    assert n_params(build_critic(172, qc_cfg)) - n_params(critic) == 64
+
+
 def test_full_duplex_observation_and_block_feedback():
     for antennas, obs_dim in ((4, 142), (6, 172), (8, 202)):
         env = CovertMAEnv(_cfg("monet_fd", system__N=antennas), n_envs=2, device="cpu")

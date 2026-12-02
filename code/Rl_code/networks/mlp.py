@@ -46,11 +46,13 @@ class GaussianActor(nn.Module):
 
     def __init__(self, obs_dim: int, act_dim: int, hidden: list[int], act: str = "tanh",
                  log_std_init: float = -0.5, ortho: bool = True,
-                 margin_head: dict | None = None, cond_idx: tuple[int, int] | None = None) -> None:
+                 margin_head: dict | None = None, cond_idx: tuple[int, int] | None = None,
+                 *, mean_network: nn.Sequential | None = None) -> None:
         super().__init__()
         self.use_mhead = bool(margin_head) and cond_idx is not None
         n_main = act_dim - 1 if self.use_mhead else act_dim
-        self.mean = mlp(obs_dim, hidden, n_main, act, out_gain=0.01, ortho=ortho)
+        self.mean = mean_network if mean_network is not None else mlp(
+            obs_dim, hidden, n_main, act, out_gain=0.01, ortho=ortho)
         if self.use_mhead:
             self.register_buffer("cond_idx", torch.tensor(list(cond_idx), dtype=torch.long))
             self.m_head = mlp(len(cond_idx), list(margin_head.get("hidden", [32])), 1, act,

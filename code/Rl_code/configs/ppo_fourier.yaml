@@ -1,0 +1,7 @@
+# MONET: real-valued features inspired by the angle encoding and readout of the VQC.
+_base_: qppo.yaml
+
+algo: ppo_fourier
+
+network:
+  type: fourier

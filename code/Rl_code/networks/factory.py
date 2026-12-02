@@ -5,15 +5,17 @@
     hybrid       : actor VQC + critic MLP (kiểu Hoang et al.)
     mlp_matched  : MLP cùng độ sâu với actor_hidden / critic_hidden, độ rộng chọn để số tham số
                    ≈ bản VQC cùng cấu hình network.vqc (baseline "MLP cùng số tham số")
+    fourier      : actor và critic cổ điển với đặc trưng lượng giác lấy cảm hứng từ VQC
 """
 from __future__ import annotations
 
 import torch.nn as nn
 
-from .mlp import GaussianActor, ValueNet
+from .fourier import FourierFeatures, FourierValueNet
+from .mlp import GaussianActor, ValueNet, mlp
 from .vqc import QuantumGaussianActor, QuantumValueNet, vqc_cfg
 
-NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched")
+NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier")
 
 
 def n_params(m: nn.Module) -> int:
@@ -52,6 +54,13 @@ def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | Non
         if margin_head:
             raise ValueError("network.margin_head chưa hỗ trợ actor VQC -> đặt margin_head.enabled=false")
         return QuantumGaussianActor(obs_dim, act_dim, vqc_cfg(n_cfg), n_cfg["log_std_init"])
+    if t == "fourier":
+        if margin_head:
+            raise ValueError("fourier: đặt network.margin_head.enabled=false")
+        features = FourierFeatures(obs_dim, vqc_cfg(n_cfg))
+        readout = mlp(features.out_dim, [], act_dim, out_gain=0.01)
+        return GaussianActor(obs_dim, act_dim, [], log_std_init=n_cfg["log_std_init"],
+                             mean_network=nn.Sequential(features, readout[0]))
     hidden = list(n_cfg["actor_hidden"])
     if t == "mlp_matched":
         if margin_head:
@@ -67,6 +76,8 @@ def build_critic(obs_dim: int, n_cfg: dict) -> nn.Module:
     t = net_type(n_cfg)
     if t == "vqc":
         return QuantumValueNet(obs_dim, vqc_cfg(n_cfg))
+    if t == "fourier":
+        return FourierValueNet(obs_dim, vqc_cfg(n_cfg))
     hidden = list(n_cfg["critic_hidden"])
     if t == "mlp_matched":
         target = n_params(QuantumValueNet(obs_dim, vqc_cfg(n_cfg)))
