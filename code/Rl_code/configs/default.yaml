@@ -154,7 +154,11 @@ eval:
 
 monet:                           # MONET (2026-11-30): bật bằng --experiment monet | monet_pmax | monet_conf
   enabled: false                 #   (common/experiments.py); envs/covert_env.py _monet_init, envs/robust_aod.py
-  # warden ĐỨNG YÊN, active = chỉ jam pha training (tác giả chốt 2026-12-01; đã bỏ v_w/slot_s/heading_std)
+  # monet_fd bật jam data và giữ jam pilot, cùng một P_J ở hai pha.
+  data_jamming: false
+  self_interference: 0.0         # kappa_SI; full-duplex hiện dùng khử lý tưởng
+  jam_measurement_samples: 64    # số mẫu năng lượng / user / block, mặc định tạm
+  data_jam_feedback: true        # false chỉ dùng khi stress test checkpoint pilot-only giữ nguyên
   P_J_train_dBm: [-10.0, 30.0]   # lúc TRAIN: mỗi episode/instance rút P_J ~ U[-10, 30] dBm (tác giả 2026-12-01:
                                  #   phải jam lúc train để agent học tránh active warden); null = dùng P_J_dBm
   P_J_dBm: 20.0                  # [CHƯA CHỐT] P_J lúc ĐÁNH GIÁ (summary + sweep p_max, eps_a); sweep P_J ghi đè

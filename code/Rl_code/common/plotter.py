@@ -27,9 +27,11 @@ import numpy as np
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from common.experiments import L_VALUES, N_VALUES  # type: ignore
     from common.logger import read_csv, write_csv  # type: ignore
     from common.paths import DEFAULT_RESULTS_DIR  # type: ignore
 else:
+    from .experiments import L_VALUES, N_VALUES
     from .logger import read_csv, write_csv
     from .paths import DEFAULT_RESULTS_DIR
 
@@ -42,6 +44,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 # Quy ước vẽ thống nhất: mỗi thuật toán 1 màu + 1 marker; MA nét liền, FPA nét đứt
 # --------------------------------------------------------------------------
 STYLE = {
+    "qppo":       {"color": "#1f4e9c", "marker": "D", "label": "Proposed (QPPO)"},
+    "qppo_boost": {"color": "#168475", "marker": "o", "label": "QPPO Boost"},
+    "qppo_scratch": {"color": "#9366b3", "marker": "v", "label": "QPPO Scratch"},
     "lagppo":     {"color": "#1f4e9c", "marker": "D", "label": "LagPPO (proposed)"},
     "hung_ppo":   {"color": "#3a9e3a", "marker": "s", "label": "Hung-PPO"},
     "hung_td3":   {"color": "#8e44ad", "marker": "v", "label": "Hung-TD3"},
@@ -64,6 +69,8 @@ AXIS_LABEL = {
     "N": "Number of antennas $N$",
     "L": "Number of channel paths $L$",
     "mu_a": "Maximum virtual AoD error $\\mu$",
+    "eps_a": "AoD error cap $\\varepsilon_a^{\\max}$ (rad)",
+    "P_J": "Jamming power $P_J$ (dBm)",
 }
 RATE_LABEL = "Sum covert rate $\\bar R$ (bit/s/Hz)"
 
@@ -160,19 +167,25 @@ def plot_run(run_dir: str | Path, figures_dir: str | Path | None = None) -> list
 # --------------------------------------------------------------------------
 def _collect(results: Path, include_smoke: bool) -> tuple[list[dict], list[dict], dict]:
     summaries, sweeps, train_logs = [], [], {}
+    by_dir = {}
     for sfile in sorted(results.glob("*/*/summary.csv")):
         for r in read_csv(sfile):
             if not include_smoke and r.get("is_smoke_test") in (True, "True"):
                 continue
             r["_run_dir"] = str(sfile.parent)
             summaries.append(r)
+            by_dir[sfile.parent] = r
             tl = read_csv(sfile.parent / "train_log.csv")
             if tl:
                 train_logs[r.get("run_id")] = tl
     for wfile in sorted(results.glob("*/*/eval_sweep.csv")):
+        summary = by_dir.get(wfile.parent, {})
         for r in read_csv(wfile):
             if not include_smoke and r.get("is_smoke_test") in (True, "True"):
                 continue
+            for field in ("experiment", "N"):
+                if r.get(field) in (None, "") and field in summary:
+                    r[field] = summary[field]
             sweeps.append(r)
     return summaries, sweeps, train_logs
 
@@ -185,8 +198,13 @@ def _mean_std(vals: list) -> tuple[float, float]:
     return float(a.mean()), float(a.std(ddof=1)) if a.size > 1 else 0.0
 
 
-METRICS = ["R_bar", "R_end_block", "viol_rate", "dep_mean", "dep_min", "chi_mean",
-           "margin_dB", "train_time_s", "eval_time_s", "inference_time_ms"]
+METRICS = ["R_bar", "R_bar_raw", "R_end_block", "viol_rate", "dep_mean", "dep_min", "chi_mean",
+           "margin_dB", "data_inr_true_mean", "data_inr_est_mean", "train_time_s", "eval_time_s", "inference_time_ms"]
+LEGACY_SWEEP_EXPS = {"N": {f"N{n}" for n in N_VALUES}, "L": {f"L{l}" for l in L_VALUES}}
+
+
+def _latest_per_seed(rows: list[dict]) -> list[dict]:
+    return list({r.get("seed"): r for r in sorted(rows, key=lambda r: str(r.get("run_id", "")))}.values())
 
 
 def build_comparison(summaries: list[dict], out_path: Path) -> list[dict]:
@@ -198,6 +216,7 @@ def build_comparison(summaries: list[dict], out_path: Path) -> list[dict]:
         groups[key].append(r)
     rows = []
     for (exp, tag, algo, mode, N, L, mu), rs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        rs = _latest_per_seed(rs)
         row = {"experiment": exp, "algo_tag": tag, "algo": algo, "antenna_mode": mode,
                "N": N, "L": L, "mu_a": mu, "n_seeds": len(rs)}
         for m in METRICS:
@@ -213,15 +232,20 @@ def build_comparison(summaries: list[dict], out_path: Path) -> list[dict]:
 def build_sweep_table(sweeps: list[dict], out_path: Path) -> list[dict]:
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in sweeps:
-        groups[(r.get("sweep"), r.get("algo_tag"), r.get("algo"), r.get("antenna_mode", "ma"),
+        sw, exp = r.get("sweep"), r.get("experiment") or "default"
+        if exp in LEGACY_SWEEP_EXPS.get(sw, ()):
+            exp = "default"                   # các job của lưới hội nghị cũ dùng tên kịch bản riêng
+        fixed_n = None if sw == "N" else (r.get("N") or None)
+        groups[(sw, exp, fixed_n, r.get("algo_tag"), r.get("algo"), r.get("antenna_mode", "ma"),
                 float(r.get("x")))].append(r)
     rows = []
-    for (sw, tag, algo, mode, x), rs in sorted(groups.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), kv[0][4])):
-        n_seeds = len({r.get("seed") for r in rs})
-        row = {"sweep": sw, "algo_tag": tag, "algo": algo, "antenna_mode": mode, "x": x,
+    for (sw, exp, n, tag, algo, mode, x), rs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        rs = _latest_per_seed(rs)
+        n_seeds = len(rs)
+        row = {"sweep": sw, "experiment": exp, "N": n, "algo_tag": tag, "algo": algo, "antenna_mode": mode, "x": x,
                "n_seeds": n_seeds}
         for m in ("R_bar", "R_bar_raw", "R_end_block", "viol_rate", "dep_mean", "dep_min",
-                  "margin_dB", "chi_mean"):
+                  "margin_dB", "chi_mean", "data_inr_true_mean", "data_inr_est_mean"):
             if any(m in r for r in rs):
                 row[f"{m}_mean"], row[f"{m}_std"] = _mean_std([r.get(m) for r in rs])
                 # 1 seed (baseline không học, tất định) -> error bar = std giữa các episode
@@ -233,17 +257,18 @@ def build_sweep_table(sweeps: list[dict], out_path: Path) -> list[dict]:
 
 
 def plot_learning_compare(summaries: list[dict], train_logs: dict, fig_dir: Path,
-                          experiment: str = "default") -> list[Path]:
+                          experiment: str = "default", name: str | None = None) -> list[Path]:
     """Learning curve mean ± std qua seed (vùng tô), mỗi algo_tag 1 đường."""
     by_tag: dict[str, list[list[dict]]] = defaultdict(list)
     meta: dict[str, tuple[str, str]] = {}
+    grouped = defaultdict(list)
     for r in summaries:
-        if r.get("experiment", "default") != experiment:
-            continue
-        tl = train_logs.get(r.get("run_id"))
-        if tl:
-            by_tag[r["algo_tag"]].append(tl)
-            meta[r["algo_tag"]] = (r.get("algo"), r.get("antenna_mode", "ma"))
+        if r.get("experiment", "default") == experiment and r.get("run_id") in train_logs:
+            grouped[r["algo_tag"]].append(r)
+    for tag, rs in grouped.items():
+        for r in _latest_per_seed(rs):
+            by_tag[tag].append(train_logs[r["run_id"]])
+            meta[tag] = (r.get("algo"), r.get("antenna_mode", "ma"))
     if not by_tag:
         return []
     fig, ax = plt.subplots(figsize=(7, 4.5))
@@ -260,11 +285,11 @@ def plot_learning_compare(summaries: list[dict], train_logs: dict, fig_dir: Path
     ax.set_xlabel("Environment steps")
     ax.set_ylabel("Mean reward per slot (bit/s/Hz)")
     ax.legend(loc="lower right")
-    return save_fig(fig, fig_dir, f"F2_convergence_{experiment}")
+    return save_fig(fig, fig_dir, f"F2_convergence_{name or experiment}")
 
 
 def plot_bar(comparison: list[dict], fig_dir: Path, metric: str = "R_bar",
-             experiment: str = "default") -> list[Path]:
+             experiment: str = "default", name: str | None = None) -> list[Path]:
     rows = [r for r in comparison if r.get("experiment") == experiment and f"{metric}_mean" in r
             and not math.isnan(float(r[f"{metric}_mean"]))]
     if not rows:
@@ -278,12 +303,13 @@ def plot_bar(comparison: list[dict], fig_dir: Path, metric: str = "R_bar",
     ax.set_xticklabels([_style(r["algo"], r.get("antenna_mode", "ma"))["label"] for r in rows],
                        rotation=30, ha="right")
     ax.set_ylabel(RATE_LABEL if metric == "R_bar" else metric)
-    return save_fig(fig, fig_dir, f"F3_bar_{metric}_{experiment}")
+    return save_fig(fig, fig_dir, f"F3_bar_{metric}_{name or experiment}")
 
 
-def plot_time(comparison: list[dict], fig_dir: Path, experiment: str = "default") -> list[Path]:
+def plot_time(comparison: list[dict], fig_dir: Path, experiment: str = "default",
+              name: str | None = None) -> list[Path]:
     rows = [r for r in comparison if r.get("experiment") == experiment]
-    if not rows:
+    if not any("train_time_s_mean" in r or "inference_time_ms_mean" in r for r in rows):
         return []
     labels = [_style(r["algo"], r.get("antenna_mode", "ma"))["label"] for r in rows]
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -296,9 +322,9 @@ def plot_time(comparison: list[dict], fig_dir: Path, experiment: str = "default"
         ax.set_xticks(range(len(rows)))
         ax.set_xticklabels(labels, rotation=35, ha="right", fontsize=8)
         ax.set_ylabel(yl)
-        if m == "inference_time_ms":
+        if m == "inference_time_ms" and any(math.isfinite(v) and v > 0 for v in vals):
             ax.set_yscale("log")
-    return save_fig(fig, fig_dir, f"F4_time_{experiment}")
+    return save_fig(fig, fig_dir, f"F4_time_{name or experiment}")
 
 
 SWEEP_FIG = {"p_max": "F5_rate_vs_pmax", "N": "F6_rate_vs_N", "L": "F7_rate_vs_L",
@@ -308,15 +334,21 @@ AXIS_LABEL["p_max_mao"] = AXIS_LABEL["p_max"]
 
 def plot_sweeps(sweep_rows: list[dict], fig_dir: Path) -> list[Path]:
     out: list[Path] = []
-    by_sweep: dict[str, list[dict]] = defaultdict(list)
+    by_sweep = defaultdict(list)
+    sizes = defaultdict(set)
     for r in sweep_rows:
-        by_sweep[str(r["sweep"])].append(r)
-    for sw, rows in by_sweep.items():
+        sw, exp, n = r["sweep"], r.get("experiment") or "default", r.get("N")
+        by_sweep[sw, exp, n].append(r)
+        sizes[sw, exp].add(n)
+    for (sw, exp, n), rows in by_sweep.items():
+        context = "" if exp == "default" or sw == "p_max_mao" else f"_{exp}"
+        if n is not None and (exp.startswith("monet") or len(sizes[sw, exp]) > 1):
+            context += f"_N{n}"
         for metric, ylabel, suffix in (("R_bar", RATE_LABEL, ""),
                                        ("viol_rate", "Violation rate $\\Pr(P_w>p_{th})$", "_viol")):
             if not any(f"{metric}_mean" in r for r in rows):
                 continue
-            if metric == "viol_rate" and sw != "mu_a":
+            if metric == "viol_rate" and sw != "mu_a" and not exp.startswith("monet"):
                 continue
             fig, ax = plt.subplots(figsize=(6.5, 4.5))
             by_tag: dict[str, list[dict]] = defaultdict(list)
@@ -334,7 +366,7 @@ def plot_sweeps(sweep_rows: list[dict], fig_dir: Path) -> list[Path]:
             ax.set_xlabel(AXIS_LABEL.get(sw, sw))
             ax.set_ylabel(ylabel)
             ax.legend(ncol=2, fontsize=8)
-            out += save_fig(fig, fig_dir, SWEEP_FIG.get(sw, f"sweep_{sw}") + suffix)
+            out += save_fig(fig, fig_dir, SWEEP_FIG.get(sw, f"sweep_{sw}") + context + suffix)
     return out
 
 
@@ -347,9 +379,16 @@ def compare(results: str | Path = DEFAULT_RESULTS_DIR, include_smoke: bool = Fal
     figs = []
     experiments = sorted({r.get("experiment", "default") for r in summaries}) or ["default"]
     for exp in experiments:
-        figs += plot_learning_compare(summaries, train_logs, fig_dir, exp)
-        figs += plot_bar(comp, fig_dir, "R_bar", exp)
-        figs += plot_time(comp, fig_dir, exp)
+        by_n = defaultdict(list)
+        for r in summaries:
+            if r.get("experiment", "default") == exp:
+                by_n[r.get("N")].append(r)
+        for n, rs in by_n.items():
+            name = f"{exp}_N{n}" if n is not None and (exp.startswith("monet") or len(by_n) > 1) else exp
+            rows = [r for r in comp if r.get("N") == n]
+            figs += plot_learning_compare(rs, train_logs, fig_dir, exp, name)
+            figs += plot_bar(rows, fig_dir, "R_bar", exp, name)
+            figs += plot_time(rows, fig_dir, exp, name)
     figs += plot_sweeps(sw_rows, fig_dir)
     print(f"[plotter] {len(summaries)} run, {len(sweeps)} dòng sweep -> {len(figs)} file hình trong {fig_dir}")
     return {"comparison": comp, "sweeps": sw_rows, "figures": figs}

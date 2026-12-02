@@ -47,14 +47,14 @@ def collect(results: Path, rows, exclude):
     data = {}                                                   # (algo, mode) -> {"p": {x: [..]}, "N": {x: [..]}}
     for algo, mode in rows:
         d = {"p": defaultdict(list), "N": defaultdict(list)}
-        for (a, m, e, _), r in runs.items():
+        for (a, m, e, run_n, _), r in runs.items():
             if (a, m) != (algo, mode):
                 continue
-            if e == "default":
+            if e == "default" and run_n == 6:
                 for p, row in _sweep_p(r["dir"]).items():
                     d["p"][p].append(float(row["R_bar"]))
             for exp_n, n in N_EXP:
-                if e == exp_n:
+                if (e, run_n) == (exp_n, n):
                     d["N"][n].append(float(r["summary"]["R_bar"]))
         data[(algo, mode)] = d
     return data

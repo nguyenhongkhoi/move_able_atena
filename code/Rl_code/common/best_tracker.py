@@ -66,8 +66,7 @@ def update_leaderboard(results_root: Path, row: dict, metric: str, mode: str = "
     sign = 1.0 if mode == "max" else -1.0
 
     def key(r: dict) -> tuple:
-        # "tốt nhất" so trong cùng thuật toán VÀ cùng kịch bản (N4 không so với default)
-        return (r.get("algo_tag"), r.get("experiment") or "default")
+        return (r.get("algo_tag"), r.get("experiment") or "default", r.get("N") or None)
 
     best_by_algo: dict[tuple, dict] = {}
     for r in rows:
@@ -93,11 +92,15 @@ def update_leaderboard(results_root: Path, row: dict, metric: str, mode: str = "
     best = best_by_algo.get(key(row))
     if best is not None:
         algo_dir = results_root / str(best["algo_tag"])
-        exp = best.get("experiment") or "default"
+        _, exp, n = key(best)
         src = algo_dir / str(best["run_id"]) / "config.yaml"
         if src.exists():
-            name = "BEST_config.yaml" if exp == "default" else f"BEST_config_{exp}.yaml"
+            suffix = "" if exp == "default" else f"_{exp}"
+            if n is not None and (exp.startswith("monet") or n != {"N4": 4, "N8": 8}.get(exp, 6)):
+                suffix += f"_N{n}"
+            name = f"BEST_config{suffix}.yaml"
             shutil.copyfile(src, algo_dir / name)
-        safe_print(f"★ BEST CONFIG [{best['algo_tag']}|{exp}]: {best['run_id']} | "
+        context = exp if n is None else f"{exp}|N={n}"
+        safe_print(f"★ BEST CONFIG [{best['algo_tag']}|{context}]: {best['run_id']} | "
                    f"{metric} = {float(best[metric]):.4f}")
     return best

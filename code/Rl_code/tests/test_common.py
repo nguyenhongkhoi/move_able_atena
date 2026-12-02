@@ -5,9 +5,10 @@ import random
 
 from common.best_tracker import BestTracker, update_leaderboard
 from common.config_manager import apply_overrides, deep_merge, load_config, save_yaml
-from common.logger import ENCODING, CSVLogger, read_csv
+from common.logger import ENCODING, CSVLogger, read_csv, write_csv
+from common.make_table1 import build
 from common.paths import DEFAULT_CONFIG
-from common.plotter import compare
+from common.plotter import build_sweep_table, compare
 from common.timer import fmt_hms
 
 
@@ -83,3 +84,36 @@ def test_plotter_compare_synthetic(tmp_path):
     comp = read_csv(tmp_path / "comparison.csv")
     assert {r["algo_tag"] for r in comp} == {"lagppo_ma", "lagppo_fpa", "hung_ppo_ma"}
     assert all(r["n_seeds"] == 2 for r in comp)
+
+
+def test_monet_reports_keep_antenna_counts_and_experiments_separate(tmp_path):
+    sweeps = []
+    for exp, n, rate in (("monet_fd", 4, 4), ("monet_fd", 6, 6), ("monet_fd", 8, 8),
+                         ("monet_fd_pilot_control", 6, 10)):
+        run_id = f"{exp}_N{n}"
+        run = tmp_path / "qppo_ma" / run_id
+        run.mkdir(parents=True)
+        (run / "config.yaml").write_text(f"N: {n}\n", encoding="utf-8")
+        summary = {"algo": "qppo", "algo_tag": "qppo_ma", "antenna_mode": "ma", "experiment": exp,
+                   "run_id": run_id, "seed": 0, "N": n, "p_max_dBm": 30, "R_bar": rate, "viol_rate": 0}
+        sweep = {**summary, "sweep": "p_max", "x": 30}
+        n_sweep = {**sweep, "sweep": "N", "x": n}
+        write_csv(run / "summary.csv", [summary])
+        write_csv(run / "eval_sweep.csv", [sweep, n_sweep])
+        update_leaderboard(tmp_path, summary, "R_bar")
+        sweeps.extend([sweep, n_sweep])
+
+    table, _ = build(tmp_path, None, "monet_fd", [30], True, None, (), antennas=4)
+    assert table[0]["30 dBm|mean"] == 4
+    assert [table[0][f"N={n}|mean"] for n in (4, 6, 8)] == [4, 6, 8]
+    rows = read_csv(tmp_path / "leaderboard.csv")
+    assert len(rows) == 4 and all(r["is_best"] for r in rows)
+    assert (tmp_path / "qppo_ma" / "BEST_config_monet_fd_N4.yaml").is_file()
+    grouped = build_sweep_table(sweeps, tmp_path / "comparison_sweeps.csv")
+    assert {(r["experiment"], r["N"]): r["R_bar_mean"] for r in grouped if r["sweep"] == "p_max"} == {
+        ("monet_fd", 4): 4, ("monet_fd", 6): 6, ("monet_fd", 8): 8, ("monet_fd_pilot_control", 6): 10}
+    assert {(r["x"], r["N"]) for r in grouped if r["sweep"] == "N" and r["experiment"] == "monet_fd"} == {
+        (4, None), (6, None), (8, None)}
+    figures = {p.name for p in compare(tmp_path)["figures"]}
+    assert all(f"F5_rate_vs_pmax_monet_fd_N{n}.pdf" in figures for n in (4, 6, 8))
+    assert "F6_rate_vs_N_monet_fd.pdf" in figures

@@ -1,0 +1,48 @@
+{
+  "name": "monet_fd",
+  "experiment": "monet_fd",
+  "results_root": "results_monet_fd",
+  "seeds": [
+    0
+  ],
+  "common_set": {
+    "monet.P_J_dBm": 20,
+    "eval.n_eval_ep_final": 200,
+    "power.summary_p_max_dBm": 30,
+    "sweeps.eval_p_max_dBm": 30
+  },
+  "grid": {
+    "system.N": [
+      4,
+      6,
+      8
+    ]
+  },
+  "algos": [
+    "qppo",
+    "qppo_boost",
+    "qppo_scratch",
+    "hung_ppo_orig",
+    "hung_td3_orig",
+    "ppo_mlp_matched",
+    "lagppo_boost",
+    "lagppo_scratch",
+    "gs_full",
+    "gs_full_confdesign",
+    "pga_oracle_best",
+    "fpa_wmmse",
+    "fpa_wmmse_conf",
+    "pga_hold_conf",
+    "pga_hold",
+    "gs_full_nullF0",
+    "bsum_orig_ma",
+    "bsum_orig_fpa",
+    "bsum_chi_ma"
+  ],
+  "machines": {
+    "busan": 1,
+    "s3060": 1,
+    "s4060": 1,
+    "s5060": 1
+  }
+}

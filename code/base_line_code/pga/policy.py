@@ -20,7 +20,7 @@ from envs.positions import clip_displacement, move_and_repair, project_box
 def rate_and_W(env, T: torch.Tensor, oracle: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Sum rate (ước lượng hoặc thật) của MMSE + chi tại vị trí T — khả vi theo T.
     Kênh ước lượng dùng cận robust của env. Oracle dùng công suất rò rỉ thật."""
-    est = env.est_model(T, oracle=oracle)
+    est = env.est_model(T, oracle=oracle, normalize_users=True)
     a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
     W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
     p_th = torch.full_like(env.p_max, env.p_th)
@@ -40,7 +40,7 @@ def oracle_wmmse(env, T: torch.Tensor, a_mu_grid=(0.0,)) -> torch.Tensor:
     (genie chọn mu theo slot). Grid (0,) = bản mu cố định cũ (run 2026-12-01: 16.997 < gs_full -> mu cố định
     phạt leakage quá nặng, chi = 1, KHÔNG phải cận trên).
     """
-    est = env.est_model(T, oracle=True)
+    est = env.est_model(T, oracle=True, normalize_users=True)
     p_th = torch.full_like(env.p_max, env.p_th)
     best_W, best_r = None, None
     for a in a_mu_grid:

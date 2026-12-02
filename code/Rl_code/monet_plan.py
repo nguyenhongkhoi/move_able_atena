@@ -32,6 +32,8 @@ import json
 import sys
 from pathlib import Path
 
+from common.console import setup_utf8_stdout
+
 RL = "code/Rl_code"
 BL = "code/base_line_code"
 OLD = {"monet.chi_mode": "gain_only", "monet.gamma0_mode": "gain_only"}     # thiết kế cũ (không biết AoD)
@@ -108,7 +110,8 @@ def build_jobs(plan: dict) -> list[dict]:
                 args = list(spec["args"]) + ["--experiment", plan.get("experiment", "monet"), "--seed", str(seed)]
                 for k, v in sets.items():
                     args += ["--set", f"{k}={fmt(v)}"]
-                jobs.append({"name": f"{algo}{suffix(combo)}_s{seed}", "script": spec["script"], "args": args,
+                jobs.append({"name": f"{algo}{suffix(combo)}_s{seed}", "method": algo, "seed": seed,
+                             "sets": sets, "script": spec["script"], "args": args,
                              "cost": float(spec.get("cost", 1))})
     return jobs
 
@@ -130,6 +133,7 @@ def assign(jobs: list[dict], machines: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> None:
+    setup_utf8_stdout()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("plan")
     ap.add_argument("--out_dir", default="tools_runner/jobs")
@@ -147,7 +151,7 @@ def main(argv: list[str] | None = None) -> None:
         tot = {s: load[(m, s)] for s in sorted({s for s, _ in lst})}
         print(f"  {m}: {len(lst)} job, tải theo luồng {tot}")
         for ln in lines:
-            print("    " + ln[:160])
+            print("    " + ln)
         if not a.list and lines:
             f = out_dir / f"{plan.get('name', 'plan')}_{m}.txt"
             f.write_text("\n".join(lines) + "\n", encoding="ascii")

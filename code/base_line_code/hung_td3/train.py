@@ -23,7 +23,7 @@ from common.config_manager import add_common_args, config_from_args  # noqa: E40
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.logger import CSVLogger  # noqa: E402
 from common.run_manager import RunDir, algo_tag  # noqa: E402
-from common.seed import resolve_device, set_global_seed  # noqa: E402
+from common.seed import resolve_device, restore_torch_rng, set_global_seed, torch_rng_state  # noqa: E402
 from common.timer import Timer, fmt_hms  # noqa: E402
 from envs import CovertMAEnv  # noqa: E402
 from evaluation import NetPolicy, evaluate_point, final_evaluation  # noqa: E402
@@ -38,7 +38,9 @@ def eval_train(cfg, agent, device) -> dict:
     mus = [float(cfg["csi"].get("mu_a", 0.0))] if not rng else [float(rng[0]), 0.5 * (rng[0] + rng[1]), float(rng[1])]
     if cfg["eval"].get("eval_mu_a_during_train"):                      # F3: cùng điểm eval với agent đề xuất
         mus = [float(m) for m in cfg["eval"]["eval_mu_a_during_train"]]
-    ms = [evaluate_point(cfg, pol, p, m, n, device, timing=False) for p in ps for m in mus]
+    val_seed = cfg["eval"].get("validation_seed_base")
+    ms = [evaluate_point(cfg, pol, p, m, n, device, seed_base=val_seed, timing=False)
+          for p in ps for m in mus]
     out = {k: sum(x[k] for x in ms) / len(ms) for k in ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "chi_mean")}
     out["dep_min"] = min(x["dep_min"] for x in ms)
     if str(cfg["eval"].get("viol_aggregate", "mean")) == "max":       # F3
@@ -81,6 +83,7 @@ def main(argv=None):
         ck = torch.load(last_ckpt, map_location=device, weights_only=False)
         agent.load_state_dict(ck["agent"])
         env.load_state_dict(ck["env"])
+        restore_torch_rng(ck, device)
         best_c.load_state_dict(ck["best_c"])
         best_u.load_state_dict(ck["best_u"])
         start_it, elapsed0, total_steps = ck["iteration"] + 1, ck["elapsed_s"], ck["env_steps"]
@@ -146,7 +149,7 @@ def main(argv=None):
         if it % ckpt_every == 0 or it == n_iters:
             torch.save({"agent": agent.state_dict(), "env": env.state_dict(), "iteration": it,
                         "elapsed_s": elapsed, "env_steps": total_steps, "best_c": best_c.state_dict(),
-                        "best_u": best_u.state_dict()}, last_ckpt)
+                        "best_u": best_u.state_dict(), **torch_rng_state(device)}, last_ckpt)
         pbar.set_postfix(r=f"{reward_mean:.3f}", r10=f"{sum(recent) / len(recent):.3f}",
                          viol=f"{row['viol_rate']:.3f}", t_ep=f"{ep_time:.1f}s")
     pbar.close()

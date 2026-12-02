@@ -15,6 +15,8 @@ Trục y: R̄ trung bình trên các mức p_max đánh giá trong lúc train (m
 Mặc định KHÔNG vẽ gs_full, PGA (bản đi mọi slot) và PGA-oracle (tác giả chốt 2026-11-08: chỉ giữ PGA-hold).
 Đầu ra: results/figures/F2_convergence_<experiment>.png (300 dpi) + .pdf và convergence_<experiment>.csv
 (số liệu đã vẽ, để dựng lại hình).
+Với MONET, --N chọn số anten (mặc định 6). Nếu dùng --flat_results, các đường ngang phải
+được đo trên cùng tập validation của agent, gồm cùng seed base và cùng số episode.
 """
 from __future__ import annotations
 
@@ -28,39 +30,25 @@ import numpy as np
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from common.logger import read_csv, write_csv  # type: ignore
+    from common.make_table1 import DEFAULT_EXCLUDE, LEARNED, N_EXPERIMENTS, _collect  # type: ignore
     from common.paths import DEFAULT_RESULTS_DIR, resolve_path  # type: ignore
     from common.plotter import RATE_LABEL, _style, plt, save_fig, smooth  # type: ignore
 else:
     from .logger import read_csv, write_csv
+    from .make_table1 import DEFAULT_EXCLUDE, LEARNED, N_EXPERIMENTS, _collect
     from .paths import DEFAULT_RESULTS_DIR, resolve_path
     from .plotter import RATE_LABEL, _style, plt, save_fig, smooth
 
-LEARNED = ("lagppo", "hung_ppo", "hung_td3")
 DEFAULT_ALGOS = "lagppo,hung_ppo,hung_td3,pga_hold,fpa_wmmse,bsum_pda"
-# Run BSUM-PDA trước bản sửa PDA (2026-11-07 14:00) bị loại — GHI_CHU_KET_QUA.txt
-BSUM_VALID_FROM = "20261107_140000"
-# Run lagppo N4/N8 bị ghi chung thư mục (lỗi run_id v6)
-DEFAULT_EXCLUDE = ("20261107_180002",)
 
 
-def _runs(results: Path, experiment: str, algos: set[str], exclude: tuple[str, ...]) -> list[dict]:
-    """Mọi run hợp lệ (có summary.csv, không smoke test) của kịch bản và thuật toán đã chọn."""
-    out = []
-    for f in sorted(results.glob("*/*/summary.csv")):
-        rows = read_csv(f)
-        if not rows:
-            continue
-        s = rows[0]
-        run_id = str(s.get("run_id", f.parent.name))
-        if str(s.get("is_smoke_test")) == "True" or (s.get("experiment") or "default") != experiment:
-            continue
-        if s.get("algo") not in algos or any(x in run_id for x in exclude):
-            continue
-        if s.get("algo") == "bsum_pda" and run_id[:15] < BSUM_VALID_FROM:
-            continue
-        out.append({"dir": f.parent, "algo": s["algo"], "mode": s.get("antenna_mode", "ma"),
-                    "seed": s.get("seed"), "run_id": run_id})
-    return out
+def _runs(results: Path, experiment: str, antennas: int | None, exclude: tuple[str, ...]) -> list[dict]:
+    selected = [({"algo": a, "mode": m, "N": n, **r})
+                for (a, m, exp, n, _), r in _collect(results, exclude).items()
+                if exp == experiment and (antennas is None or n == antennas)]
+    if antennas is None and len({r["N"] for r in selected}) > 1:
+        raise ValueError(f"Kịch bản {experiment} có nhiều mức N, hãy chọn --N")
+    return selected
 
 
 def _curve(run_dir: Path) -> tuple[np.ndarray, np.ndarray] | None:
@@ -84,7 +72,8 @@ def main(argv: list[str] | None = None) -> list[Path]:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", default=str(DEFAULT_RESULTS_DIR))
     ap.add_argument("--experiment", default="default")
-    ap.add_argument("--algos", default=DEFAULT_ALGOS, help=f"mặc định {DEFAULT_ALGOS}")
+    ap.add_argument("--N", "--n", dest="antennas", type=int, help="số anten (MONET mặc định 6)")
+    ap.add_argument("--algos", help="danh sách thuật toán, phân cách bằng dấu phẩy")
     ap.add_argument("--modes", default="ma,fpa")
     ap.add_argument("--flat_results", default=None,
                     help="thư mục results chứa baseline KHÔNG học đánh giá 32 episode (cùng giao thức eval_log)")
@@ -95,20 +84,27 @@ def main(argv: list[str] | None = None) -> list[Path]:
     args = ap.parse_args(argv)
 
     results = resolve_path(args.results)
-    algos = {a.strip() for a in args.algos.split(",") if a.strip()}
+    is_monet = args.experiment.startswith("monet")
+    antennas = args.antennas if args.antennas is not None else (6 if is_monet else dict(N_EXPERIMENTS).get(args.experiment))
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     exclude = tuple(x.strip() for x in args.exclude.split(",") if x.strip())
     p_points = [float(p) for p in args.p_points.split(",")]
-    runs = [r for r in _runs(results, args.experiment, algos, exclude) if r["mode"] in modes]
+    try:
+        runs = _runs(results, args.experiment, antennas, exclude)
+        flat = _runs(resolve_path(args.flat_results), args.experiment, antennas, exclude) if args.flat_results else []
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.algos is None and is_monet:
+        algos = {r["algo"] for r in runs + flat}
+    else:
+        algos = {a.strip() for a in (args.algos or DEFAULT_ALGOS).split(",") if a.strip()}
     if args.flat_results:
-        # baseline không học lấy từ thư mục 32 episode (cùng tập kênh với eval_log), bỏ bản 200 episode
-        fr = resolve_path(args.flat_results)
-        flat = [r for r in _runs(fr, args.experiment, algos - set(LEARNED), exclude) if r["mode"] in modes]
-        runs = [r for r in runs if r["algo"] in LEARNED] + flat
+        runs = [r for r in runs if r["algo"] in LEARNED] + [r for r in flat if r["algo"] not in LEARNED]
     else:
         print("[plot_convergence] CẢNH BÁO: đường ngang baseline lấy từ đánh giá 200 episode, còn đường "
               "học lấy 32 episode (eval_log) -> lệch giao thức. Dùng --flat_results.")
 
+    runs = [r for r in runs if r["algo"] in algos and r["mode"] in modes]
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for r in runs:
         groups[(r["algo"], r["mode"])].append(r)
@@ -117,7 +113,8 @@ def main(argv: list[str] | None = None) -> list[Path]:
     table: list[dict] = []
     x_max = 0.0
     flats: list[tuple[tuple[str, str], float, list[str]]] = []
-    order = [a for a in DEFAULT_ALGOS.split(",") if a in algos] + sorted(algos - set(DEFAULT_ALGOS.split(",")))
+    order = [a for a in DEFAULT_ALGOS.split(",") if a in algos] + sorted(algos - set(DEFAULT_ALGOS.split(",")),
+                                                                         key=lambda a: (a != "qppo", a))
     for algo in order:
         for mode in modes:
             g = groups.get((algo, mode))
@@ -169,8 +166,14 @@ def main(argv: list[str] | None = None) -> list[Path]:
     else:
         ax.legend(loc="best")
     fig_dir = results / "figures"
-    paths = save_fig(fig, fig_dir, f"F2_convergence_{args.experiment}")
-    write_csv(fig_dir / f"convergence_{args.experiment}.csv", table)
+    context = args.experiment
+    if is_monet or args.antennas is not None:
+        context += f"_N{antennas}"
+    for row in table:
+        row.update(experiment=args.experiment, N=antennas if antennas is not None else runs[0]["N"])
+    prefix = "F2_validation_convergence" if is_monet else "F2_convergence"
+    paths = save_fig(fig, fig_dir, f"{prefix}_{context}")
+    write_csv(fig_dir / f"convergence_{context}.csv", table)
 
     # báo thiếu cặp MA/FPA để người dùng biết cần chạy thêm gì
     have = {(t["algo"], t["mode"]) for t in table}

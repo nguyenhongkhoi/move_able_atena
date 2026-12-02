@@ -7,11 +7,12 @@ Mỗi dòng = một cặp (thuật toán, chế độ anten). Số lấy từ ev
 sweep p_max) của từng run. Thuật toán có học: mean ± std qua seed (std mẫu, ddof = 1). Thuật toán không
 học: 1 seed (DEVIATIONS I7), không có ± . Cột "Avg." = trung bình R̄ trên các mức --p_points.
 Cột "viol." = tỉ lệ slot vi phạm covert lớn nhất trên các mức p_max (Hung-PPO/TD3 gần 100 %).
---n_cols thêm cột R̄ ở 30 dBm với N = 4 / 6 / 8 (summary.csv của kịch bản N4, default, N8).
+--N chọn số anten dùng cho các cột công suất và thời gian. Với MONET, mặc định N = 6.
+--n_cols thêm cột R̄ ở 30 dBm với N = 4 / 6 / 8.
 --time_results: thư mục kết quả đo thời gian lúc máy rảnh -> thêm cột ms/slot (inference_time_ms).
 
 Chọn run giống plot_convergence.py: bỏ smoke test, bỏ BSUM-PDA trước bản sửa PDA, bỏ --exclude.
-Nếu một (thuật toán, chế độ, kịch bản, seed) có nhiều run hợp lệ -> lấy run MỚI NHẤT và in cảnh báo.
+Nếu một (thuật toán, chế độ, kịch bản, N, seed) có nhiều run hợp lệ -> lấy run MỚI NHẤT và in cảnh báo.
 Theo quyết định tác giả (BAN_GIAO_PHIEN.md mục 2): mặc định KHÔNG có gs_full và PGA (bản đi mọi slot).
 
 Đầu ra (trong <results>/tables/):
@@ -54,16 +55,19 @@ LABEL = {
     ("hung_td3", "ma"): "TD3 (MA) [Hung]",
     ("pga_oracle", "ma"): "PGA-oracle (perfect CSI)",
     ("gs_full", "ma"): "PGA-WMMSE (w/o RL)",
+    ("qppo", "ma"): "Proposed (QPPO)",
+    ("pga_oracle_best", "ma"): "Perfect-CSI PGA-WMMSE",
 }
-REFERENCE = {("pga_oracle", "ma")}            # dòng tham chiếu: không tính khi in đậm giá trị lớn nhất
-LEARNED = {"lagppo", "hung_ppo", "hung_td3"}
+REFERENCE = {(algo, "ma") for algo in ("pga_oracle", "pga_oracle_best", "pga_oracle_wmmse")}
+LEARNED = {"lagppo", "qppo", "qppo_boost", "qppo_scratch", "qppo_hybrid", "ppo_mlp_matched",
+           "lagppo_boost", "lagppo_scratch", "hung_ppo", "hung_td3", "hung_ppo_orig", "hung_td3_orig"}
 BSUM_VALID_FROM = "20261107_140000"           # BSUM-PDA trước bản sửa PDA bị loại (GHI_CHU_KET_QUA.txt)
 DEFAULT_EXCLUDE = ("20261107_180002",)        # lagppo N4/N8 ghi chung thư mục (lỗi run_id v6)
 N_EXPERIMENTS = (("N4", 4), ("default", 6), ("N8", 8))
 
 
 def _collect(results: Path, exclude: tuple[str, ...]) -> dict[tuple, dict]:
-    """{(algo, mode, experiment, seed): run} — mỗi khóa giữ run mới nhất."""
+    """{(algo, mode, experiment, N, seed): run} — mỗi khóa giữ run mới nhất."""
     found: dict[tuple, list[dict]] = defaultdict(list)
     for f in sorted(results.glob("*/*/summary.csv")):
         rows = read_csv(f)
@@ -75,7 +79,9 @@ def _collect(results: Path, exclude: tuple[str, ...]) -> dict[tuple, dict]:
             continue
         if s.get("algo") == "bsum_pda" and run_id[:15] < BSUM_VALID_FROM:
             continue
-        key = (s.get("algo"), s.get("antenna_mode", "ma"), s.get("experiment") or "default", int(s.get("seed", 0)))
+        exp = s.get("experiment") or "default"
+        n = s.get("N") or dict(N_EXPERIMENTS).get(exp)
+        key = (s.get("algo"), s.get("antenna_mode", "ma"), exp, int(n) if n else None, int(s.get("seed", 0)))
         found[key].append({"dir": f.parent, "run_id": run_id, "summary": s})
     out = {}
     for key, runs in found.items():
@@ -99,10 +105,25 @@ def _ms(vals: list[float]) -> tuple[float, float]:
     return statistics.fmean(vals), (statistics.stdev(vals) if len(vals) > 1 else 0.0)
 
 
-def build(results: Path, rows_spec: list[tuple[str, str]], experiment: str, p_points: list[float],
-          n_cols: bool, time_runs: dict | None, exclude: tuple[str, ...]) -> tuple[list[dict], list[str]]:
+def build(results: Path, rows_spec: list[tuple[str, str]] | None, experiment: str, p_points: list[float],
+          n_cols: bool, time_runs: dict | None, exclude: tuple[str, ...], antennas: int | None = None,
+          include_oracle: bool = True) -> tuple[list[dict], list[str]]:
     runs = _collect(results, exclude)
+    is_monet = experiment.startswith("monet")
+    selected_n = antennas if antennas is not None else (6 if is_monet else dict(N_EXPERIMENTS).get(experiment))
+    sizes = {k[3] for k in runs if k[2] == experiment and k[3] is not None}
+    if selected_n is None and len(sizes) > 1:
+        raise ValueError(f"Kịch bản {experiment} có nhiều mức N, hãy chọn --N trong {sorted(sizes)}")
+    if selected_n is None and sizes:
+        selected_n = next(iter(sizes))
+    if rows_spec is None:
+        if is_monet:
+            rows_spec = sorted({k[:2] for k in runs if k[2:4] == (experiment, selected_n)},
+                               key=lambda pair: (pair[0] != "qppo", pair in REFERENCE, pair))
+        else:
+            rows_spec = [tuple(x.split(":")) for x in DEFAULT_ROWS.split(",")]
     table: list[dict] = []
+    time_profiles = set()
     cols = [f"{p:g} dBm" for p in p_points] + ["Avg."]
     if n_cols:
         cols += [f"N={n}" for _, n in N_EXPERIMENTS]
@@ -110,14 +131,17 @@ def build(results: Path, rows_spec: list[tuple[str, str]], experiment: str, p_po
     if time_runs is not None:
         cols += ["ms/slot"]
     for algo, mode in rows_spec:
-        mine = sorted((k, r) for k, r in runs.items() if k[0] == algo and k[1] == mode and k[2] == experiment)
+        if not include_oracle and (algo, mode) in REFERENCE:
+            continue
+        group = (algo, mode, experiment, selected_n)
+        mine = sorted((k, r) for k, r in runs.items() if k[:4] == group)
         if not mine:
             safe_print(f"[make_table1] CHƯA CÓ: {algo}_{mode} ({experiment})")
             continue
         per_col: dict[str, list[float]] = defaultdict(list)
         viols: list[float] = []
         ids = []
-        for (_, _, _, seed), r in mine:
+        for _, r in mine:
             sw = _sweep_p(r["dir"])
             got = [sw.get(round(p, 3)) for p in p_points]
             if any(g is None for g in got):
@@ -133,21 +157,36 @@ def build(results: Path, rows_spec: list[tuple[str, str]], experiment: str, p_po
             continue
         if n_cols:
             for exp_n, n in N_EXPERIMENTS:
-                for (a, m, e, _), r in runs.items():
-                    if (a, m, e) == (algo, mode, exp_n):
-                        per_col[f"N={n}"].append(float(r["summary"]["R_bar"]))
+                n_group = (algo, mode, experiment if is_monet else exp_n, n)
+                for k, r in runs.items():
+                    if k[:4] != n_group:
+                        continue
+                    summary = r["summary"]
+                    p = summary.get("p_max_dBm")
+                    point = summary if p in (None, "", 30) else _sweep_p(r["dir"]).get(30)
+                    if point:
+                        per_col[f"N={n}"].append(float(point["R_bar"]))
         if time_runs is not None:
-            for (a, m, e, _), r in time_runs.items():
-                if (a, m, e) == (algo, mode, experiment):
-                    per_col["ms/slot"].append(float(r["summary"]["inference_time_ms"]))
+            for k, r in time_runs.items():
+                s = r["summary"]
+                if k[:4] != group or (s.get("benchmark_source_run_id") and s["benchmark_source_run_id"] not in ids):
+                    continue
+                if is_monet and s.get("p_max_dBm") != p_points[-1]:
+                    continue
+                if is_monet and s.get("benchmark_profile"):
+                    time_profiles.add((s["benchmark_profile"], s.get("benchmark_device")))
+                per_col["ms/slot"].append(float(s["inference_time_ms"]))
         row = {"algo": algo, "mode": mode, "label": LABEL.get((algo, mode), f"{algo} ({mode})"),
-               "n_seeds": len(ids), "learned": algo in LEARNED, "reference": (algo, mode) in REFERENCE,
+               "experiment": experiment, "N": selected_n, "n_seeds": len(ids),
+               "learned": algo in LEARNED, "reference": (algo, mode) in REFERENCE,
                "run_ids": ";".join(ids)}
         for c in cols:
             vals = viols if c == "viol." else per_col.get(c, [])
             m, s = _ms(vals)
             row[f"{c}|mean"], row[f"{c}|std"], row[f"{c}|n"] = m, s, len(vals)
         table.append(row)
+    if len(time_profiles) > 1:
+        raise ValueError("--time_results chứa kết quả từ nhiều cấu hình đo. Chọn thư mục của một lần benchmark.")
     return table, cols
 
 
@@ -178,7 +217,8 @@ def _best(table: list[dict], cols: list[str], dec: int) -> dict[str, float]:
 def to_markdown(table: list[dict], cols: list[str], dec: int) -> str:
     lines = ["| Scheme | " + " | ".join(cols) + " |", "|---|" + "---|" * len(cols)]
     for r in table:
-        lines.append(f"| {r['label']} | " + " | ".join(_fmt(r, c, dec, False) for c in cols) + " |")
+        label = f"**{r['label']}**" if r["algo"] == "qppo" else r["label"]
+        lines.append(f"| {label} | " + " | ".join(_fmt(r, c, dec, False) for c in cols) + " |")
     return "\n".join(lines)
 
 
@@ -205,14 +245,17 @@ def to_latex(table: list[dict], cols: list[str], dec: int, p_points: list[float]
             cells.append(t)
         if r["reference"]:
             body.append("\\midrule")
-        body.append(r["label"] + " & " + " & ".join(cells) + " \\\\")
+        label = r"\textbf{" + r["label"] + "}" if r["algo"] == "qppo" else r["label"].replace("_", r"\_")
+        body.append(label + " & " + " & ".join(cells) + " \\\\")
     group = f"\\multicolumn{{{n_p}}}{{c}}{{$p_{{\\max}}$ (dBm)}}"
     rest = len(cols) - n_p
+    exp = str(table[0]["experiment"]).replace("_", r"\_")
+    context = f"{exp}, $N={table[0]['N']}$" if table[0]["N"] is not None else exp
     return "\n".join([
         "% Sinh tự động bởi code/Rl_code/common/make_table1.py — không sửa tay số liệu",
         "\\begin{table}[t]",
         "\\centering",
-        "\\caption{Sum covert rate $\\bar R$ (bit/s/Hz), default scenario. "
+        f"\\caption{{Sum covert rate $\\bar R$ (bit/s/Hz), {context}. "
         "Mean $\\pm$ std over seeds for learned schemes.}",
         "\\label{tab:main}",
         "\\setlength{\\tabcolsep}{4pt}",
@@ -234,7 +277,8 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", default=str(DEFAULT_RESULTS_DIR))
     ap.add_argument("--experiment", default="default")
-    ap.add_argument("--rows", default=DEFAULT_ROWS, help="danh sách algo:mode theo thứ tự dòng")
+    ap.add_argument("--rows", help="danh sách algo:mode theo thứ tự dòng")
+    ap.add_argument("--N", "--n", dest="antennas", type=int, help="số anten của bảng (MONET mặc định 6)")
     ap.add_argument("--no_oracle", action="store_true", help="bỏ dòng PGA-oracle")
     ap.add_argument("--p_points", default="0,10,20,30", help="mức p_max (dBm) làm cột")
     ap.add_argument("--n_cols", action="store_true", help="thêm cột N = 4 / 6 / 8 (30 dBm)")
@@ -244,19 +288,24 @@ def main(argv: list[str] | None = None) -> list[dict]:
     args = ap.parse_args(argv)
 
     results = resolve_path(args.results)
-    rows_spec = [tuple(x.strip().split(":")) for x in args.rows.split(",") if x.strip()]
-    rows_spec = [(a, m) for a, m in rows_spec if not (args.no_oracle and a == "pga_oracle")]
+    rows_spec = [tuple(x.strip().split(":")) for x in args.rows.split(",") if x.strip()] if args.rows else None
     p_points = [float(p) for p in args.p_points.split(",")]
     exclude = tuple(x.strip() for x in args.exclude.split(",") if x.strip())
     time_runs = _collect(resolve_path(args.time_results), exclude) if args.time_results else None
 
-    table, cols = build(results, rows_spec, args.experiment, p_points, args.n_cols, time_runs, exclude)
+    try:
+        table, cols = build(results, rows_spec, args.experiment, p_points, args.n_cols, time_runs, exclude,
+                            args.antennas, include_oracle=not args.no_oracle)
+    except ValueError as exc:
+        ap.error(str(exc))
     if not table:
         safe_print(f"[make_table1] không có run nào trong {results}")
         return []
     out_dir = results / "tables"
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"table1_{args.experiment}"
+    if args.experiment.startswith("monet") or args.antennas is not None:
+        stem += f"_N{table[0]['N']}"
     write_csv(out_dir / f"{stem}.csv", table)
     md = to_markdown(table, cols, args.decimals)
     (out_dir / f"{stem}.md").write_text(md + "\n", encoding="utf-8")

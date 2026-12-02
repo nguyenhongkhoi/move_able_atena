@@ -4,10 +4,13 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import pytest
 import torch
 
 from common.config_manager import apply_experiment, load_config, set_by_dotted
+from common.seed import restore_torch_rng, torch_rng_state
 from envs import CovertMAEnv
+from envs.beamforming import sinr
 from envs.robust_aod import K0, gamma0_aod, theta_bound
 
 CFG = Path(__file__).resolve().parents[1] / "configs" / "default.yaml"
@@ -32,6 +35,110 @@ def test_dims():
     assert env.obs_dim == base.obs_dim + 4
     obs = env.reset(seed=1, p_max_dBm=30.0)
     assert obs.shape == (2, env.obs_dim) and torch.isfinite(obs).all()
+
+
+def test_full_duplex_observation_and_block_feedback():
+    for antennas, obs_dim in ((4, 142), (6, 172), (8, 202)):
+        env = CovertMAEnv(_cfg("monet_fd", system__N=antennas), n_envs=2, device="cpu")
+        env.skip_obs_features = True
+        obs = env.reset(seed=1, p_max_dBm=30)
+        assert obs.shape == (2, obs_dim) and env.act_dim == 3 * antennas + 1
+        assert torch.isfinite(obs).all()
+        reported = env.mon["data_noise_est"]
+        torch.testing.assert_close(obs[:, -3:], reported[:, 0].log().float())
+        torch.testing.assert_close(obs[:, 2 * antennas:2 * antennas + 2 * env.L],
+                                   env.mon["rho_hat"][:, 0, :env.L].flatten(1).float())
+        for _ in range(env.T_b):
+            obs, _, _, _, info = env.step_controls(W_fixed=env.W_prev)
+            torch.testing.assert_close(info["data_noise_est"], reported[:, 0])
+        torch.testing.assert_close(obs[:, -3:], reported[:, 1].log().float())
+
+
+def test_full_duplex_same_pilot_channel_and_detector_but_rate_uses_true_interference():
+    pilot = CovertMAEnv(_cfg("monet_fd_pilot_control"), n_envs=3, device="cpu")
+    fd = CovertMAEnv(_cfg("monet_fd", monet__data_jam_feedback=False), n_envs=3, device="cpu")
+    for env in (pilot, fd):
+        env.skip_obs_features = True
+    old_obs = pilot.reset(seed=4, p_max_dBm=30)
+    fd_obs = fd.reset(seed=4, p_max_dBm=30)
+    torch.testing.assert_close(old_obs, fd_obs, rtol=0, atol=0)
+    torch.testing.assert_close(pilot.gen.get_state(), fd.gen.get_state(), rtol=0, atol=0)
+    assert pilot.p_th == fd.p_th
+
+    W = pilot.W_prev
+    _, _, _, _, clean = pilot.step_controls(W_fixed=W)
+    _, _, _, _, jammed = fd.step_controls(W_fixed=W)
+    torch.testing.assert_close(jammed["P_w_true"], clean["P_w_true"], rtol=0, atol=0)
+    torch.testing.assert_close(jammed["dep"], clean["dep"], rtol=0, atol=0)
+    assert torch.all(jammed["R_sum"] < clean["R_sum"])
+    Hc = fd.truth()["Hc"]
+    expected = torch.log2(1.0 + sinr(Hc, fd.W_prev, jammed["data_noise_true"])).sum(-1)
+    torch.testing.assert_close(jammed["R_sum"], expected)
+
+
+def test_full_duplex_whitening_uses_report_and_preserves_warden_link():
+    env = CovertMAEnv(_cfg("monet_fd"), n_envs=3, device="cpu")
+    env.skip_obs_features = True
+    env.reset(seed=5, p_max_dBm=30)
+    report = env.user_noise()
+    for oracle in (False, True):
+        noise = env.user_noise(oracle)
+        raw = env.est_model(oracle=oracle)
+        scaled = env.est_model(oracle=oracle, normalize_users=True)
+        torch.testing.assert_close(scaled["h0"], raw["h0"], rtol=0, atol=0)
+        torch.testing.assert_close(scaled["G0"], raw["G0"], rtol=0, atol=0)
+        torch.testing.assert_close(scaled["Sigma_k"], raw["Sigma_k"] / noise[..., None, None])
+        torch.testing.assert_close(sinr(scaled["Hc"], env.W_prev), sinr(raw["Hc"], env.W_prev, noise))
+
+    import sys
+    from common.paths import BASELINE_DIR
+    sys.path.insert(0, str(BASELINE_DIR))
+    from bsum_pda.policy import BSUMPDAPolicy
+    from envs.channel import channels, field_response
+    bsum = BSUMPDAPolicy(env.cfg, env.device)
+    rho, gains, mask = bsum._model(env)
+    rec = channels(field_response(env.T, rho, mask), gains)
+    est = env.estimates()
+    torch.testing.assert_close(rec[:, 1:], est["Hc"] / report.sqrt()[..., None])
+    torch.testing.assert_close(rec[:, 0], est["h0"])
+
+
+def test_full_duplex_no_jam_and_resumed_interference_rng():
+    cfg = _cfg("monet_fd", monet__P_J_dBm=None, monet__c_a=0.0)
+    env = CovertMAEnv(cfg, n_envs=2, device="cpu")
+    obs = env.reset(seed=6, p_max_dBm=30)
+    assert torch.isfinite(obs).all()
+    assert torch.all(env.user_noise(oracle=True) == 1.0)
+    assert torch.all(env.user_noise() >= 1.0)
+
+    saved = env.state_dict()
+    resumed = CovertMAEnv(cfg, n_envs=2, device="cpu")
+    resumed.load_state_dict(saved)
+    expected = env.reset(p_max_dBm=30)
+    actual = resumed.reset(p_max_dBm=30)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="cần CUDA để nạp checkpoint lên GPU")
+def test_full_duplex_cuda_resume_restores_cpu_cuda_and_channel_rng(tmp_path):
+    device = torch.device("cuda")
+    cfg = _cfg("monet_fd")
+    env = CovertMAEnv(cfg, n_envs=2, device=device, seed=7)
+    resumed = CovertMAEnv(cfg, n_envs=2, device=device, seed=8)
+    env.skip_obs_features = resumed.skip_obs_features = True
+    env.reset(p_max_dBm=30)
+    path = tmp_path / "last.pt"
+    torch.save({"env": env.state_dict(), **torch_rng_state(device)}, path)
+    expected_cpu = torch.rand(4)
+    expected_cuda = torch.rand(4, device=device)
+    expected_obs = env.reset(p_max_dBm=30)
+
+    saved = torch.load(path, map_location=device, weights_only=True)
+    resumed.load_state_dict(saved["env"])
+    restore_torch_rng(saved, device)
+    torch.testing.assert_close(torch.rand(4), expected_cpu, rtol=0, atol=0)
+    torch.testing.assert_close(torch.rand(4, device=device), expected_cuda, rtol=0, atol=0)
+    torch.testing.assert_close(resumed.reset(p_max_dBm=30), expected_obs, rtol=0, atol=0)
 
 
 def test_aod_error_within_bound():

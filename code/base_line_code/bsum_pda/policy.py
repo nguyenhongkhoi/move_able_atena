@@ -45,7 +45,7 @@ class BSUMPDAPolicy:
     # -------------------------------------------------------------- kênh ước lượng (AP biết)
     def _est(self, env, T):
         if self.monet:
-            e = env.est_model(T)
+            e = env.est_model(T, normalize_users=True)
             return e["Hc"], e["h0"]
         b = env.block_idx
         h = channels(field_response(T, env.geo.rho_hat, env.geo.path_mask), env.blocks.g_hat[:, b])
@@ -60,7 +60,7 @@ class BSUMPDAPolicy:
         b, mask = env.block_idx, env.geo.path_mask
         if not self.monet:
             return env.geo.rho_hat, env.blocks.g_hat[:, b], mask
-        e = env.est_model(env.T)
+        e = env.est_model(env.T, normalize_users=True)
         rho = e["rho"]
         c = torch.full((env.B, 1, 2), 0.5 * env.A, dtype=torch.float64, device=env.device)
         shift = field_response(c, rho, mask)[..., 0]                    # [B,K+1,L] = mask exp(j 2pi c^T rho)

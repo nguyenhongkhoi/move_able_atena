@@ -65,6 +65,66 @@ Giá trị mặc định nằm ở `code/Rl_code/configs/default.yaml`; `--exper
 | `beamforming.wmmse_iters` | 8 | số vòng WMMSE |
 
 ## 5. Cách dùng nhanh
+
+### Jam cả pilot và dữ liệu
+
+`--experiment monet_fd` dùng Willie đứng yên, một anten song công, khử tự nhiễu lý tưởng và
+cùng một công suất jam ở cả hai pha. `--experiment monet_fd_pilot_control` dùng cùng giao thức
+đánh giá và seed nhưng chỉ jam pilot. Hai kịch bản ghi vào hai thư mục kết quả riêng.
+Quan sát cho hai kịch bản đều lấy AoD warden ước lượng ở đầu block để khớp với PGA và WMMSE.
+
+- Gốc và khoảng cách AP–node giữ như MONET. Phương vị hình học độc lập chỉ dùng để tính
+  khoảng cách Willie–user, với sàn tham chiếu 1 m cho suy hao. Link Willie–user là Rayleigh
+  và giữ cố định trong từng block.
+- `monet.jam_measurement_samples=64` là mặc định để thử, chỉnh được qua `--set`. Mỗi user
+  báo công suất nhiễu tổng đo từ số mẫu hữu hạn trước khe đầu block. QPPO nhận thêm ba giá
+  trị đã log hóa. PGA/WMMSE và BSUM-PDA dùng kênh user đã chuẩn hóa theo báo cáo. Kênh
+  warden, ngưỡng DEP và phép co robust giữ cùng mô hình pilot-only.
+- `data_inr_true_mean` và `data_inr_est_mean` trong CSV là tỷ số jam dữ liệu trên nhiễu nền,
+  lấy trung bình trên người dùng, episode và khe dữ liệu, ở thang tuyến tính.
+- Validation chọn checkpoint dùng seed base 200000. Test dùng seed base 100000, còn
+  FPA-WMMSE chọn trọng số trên seed riêng. Cả hai plan có 19 phương pháp tại từng $N=4,6,8$,
+  seed huấn luyện 0, 200 episode/điểm và bảng chính ở $P_{\max}=30$, $P_J=20$ dBm.
+  Tạm gác QPPO hybrid và LagPPO MLP256 theo phạm vi thí nghiệm đã chốt.
+
+Sinh danh sách lệnh từ máy code bằng Python tiêu chuẩn.
+
+```powershell
+py -3 code/Rl_code/monet_plan.py code/Rl_code/plans/monet_fd.json --list
+py -3 code/Rl_code/monet_plan.py code/Rl_code/plans/monet_fd_pilot_control.json --list
+```
+
+Bỏ `--list` để sinh file jobs. Khi nhánh full-duplex đã có trên GitHub, truyền
+`-Branch feature/monet-full-duplex` cho launcher ở luồng `-Setup` và dùng thư mục checkout riêng.
+
+Đo độ trễ tuần tự trên một máy rảnh. `--plan` lấy đúng phương pháp và cấu hình MONET,
+chọn checkpoint đã hoàn tất theo kịch bản, số anten và seed. Dùng `--N 6` cho bảng chính
+hoặc bỏ `--N` để đo tất cả các mức trong plan. Có thể thêm `--dry_run` để xem lệnh.
+Mỗi cấu hình đo dùng một thư mục `--dst` để bảng lấy kết quả từ cùng phần cứng và tham số đo.
+
+```powershell
+$python = 'D:\workspaceq\venv\Scripts\python.exe'
+& $python code/Rl_code/measure_inference.py --plan code/Rl_code/plans/monet_fd.json `
+  --src results_monet_fd --dst results_monet_fd_time --N 6 --seed 0 --device cuda --p_max 30
+py -3 code/Rl_code/common/make_table1.py --results results_monet_fd --experiment monet_fd `
+  --N 6 --n_cols --time_results results_monet_fd_time
+```
+
+`--N` khi xuất bảng chọn checkpoint cho các cột công suất và thời gian. `--n_cols` thêm
+rate ở 30 dBm của từng mức anten. Với biểu đồ, `plotter.py --compare --results results_monet_fd`
+vẽ riêng từng $N$ cho sweep công suất, AoD và jam, đồng thời vẽ một hình chung cho sweep $N$.
+
+Khi đánh giá checkpoint chỉ jam pilot dưới nhiễu data mà giữ nguyên cả chính sách và bộ
+tạo búp sóng, dùng chính config của run, ghi vào đường dẫn mới và gắn nhãn riêng.
+
+```powershell
+$python = 'D:\workspaceq\venv\Scripts\python.exe'
+& $python code/Rl_code/evaluate.py --run '<thu-muc-run-pilot>' --out '<thu-muc-moi>' `
+  --sweeps p_max,P_J --set experiment=monet_fd_frozen --set monet.data_jamming=true `
+  --set monet.data_jam_feedback=false --set monet.P_J_dBm=20 --set runtime.results_root=results_monet_fd_frozen
+```
+
+### Jam pha pilot
 - Một lệnh lẻ (máy chạy, từ gốc repo):
   `D:\workspaceq\venv\Scripts\python.exe code/Rl_code/train.py --config code/Rl_code/configs/qppo.yaml --experiment monet --seed 0 --set system.N=8 --set monet.P_J_dBm=10 --set runtime.results_root=results_test`
 - Nhiều thí nghiệm: viết `code/Rl_code/plans/<ten>.json` (mẫu: `monet_N_sweep.json`, `monet_PJ_dense.json`,

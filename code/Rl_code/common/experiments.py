@@ -61,6 +61,18 @@ MONET_OVERRIDES = {
 EXPERIMENTS["monet"] = {"overrides": dict(MONET_OVERRIDES), "final_sweeps": ["p_max", "eps_a", "P_J"]}
 # chỉ sweep p_max (nhanh, dùng cho train agent / thử nhanh baseline)
 EXPERIMENTS["monet_pmax"] = {"overrides": dict(MONET_OVERRIDES), "final_sweeps": ["p_max"]}
+MONET_FD_SWEEPS = ["p_max", "N", "eps_a", "P_J"]
+MONET_FD_CONTROL = {**MONET_OVERRIDES, "monet.obs_use_pilot_aod": True, "eval.validation_seed_base": 200000}
+EXPERIMENTS["monet_fd"] = {
+    "overrides": {**MONET_FD_CONTROL, "monet.data_jamming": True,
+                  "runtime.results_root": "results_monet_fd"},
+    "final_sweeps": MONET_FD_SWEEPS,
+}
+EXPERIMENTS["monet_fd_pilot_control"] = {
+    "overrides": {**MONET_FD_CONTROL, "monet.data_jamming": False,
+                  "runtime.results_root": "results_monet_fd_pilot_control"},
+    "final_sweeps": MONET_FD_SWEEPS,
+}
 # cấu hình bản hội nghị (K = 4, L0 = 4: vùng bị chặn công suất của Prop. 2.5) — 1 điểm đối chiếu trong B1
 EXPERIMENTS["monet_conf"] = {"overrides": {**MONET_OVERRIDES, "system.K": 4, "system.L_warden": 4},
                              "final_sweeps": ["p_max"]}

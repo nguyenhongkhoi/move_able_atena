@@ -27,7 +27,7 @@ from common.config_manager import add_common_args, config_from_args  # noqa: E40
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.logger import CSVLogger  # noqa: E402
 from common.run_manager import RunDir, algo_tag  # noqa: E402
-from common.seed import resolve_device, set_global_seed  # noqa: E402
+from common.seed import resolve_device, restore_torch_rng, set_global_seed, torch_rng_state  # noqa: E402
 from common.timer import Timer, fmt_hms  # noqa: E402
 from envs import CovertMAEnv  # noqa: E402
 from evaluation import NetPolicy, evaluate_point, final_evaluation  # noqa: E402
@@ -46,7 +46,9 @@ def train_eval_points(cfg: dict) -> list[tuple[float, float]]:
 def evaluate_during_train(cfg, agent, device) -> dict:
     pol = NetPolicy(agent.policy_action)
     n = int(cfg["eval"].get("n_eval_ep_during_train", 32))
-    ms = [evaluate_point(cfg, pol, p, m, n, device, timing=False) for p, m in train_eval_points(cfg)]
+    val_seed = cfg["eval"].get("validation_seed_base")
+    ms = [evaluate_point(cfg, pol, p, m, n, device, seed_base=val_seed, timing=False)
+          for p, m in train_eval_points(cfg)]
     keys = ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "dep_min", "chi_mean", "margin_dB")
     out = {k: sum(m[k] for m in ms) / len(ms) for k in keys}
     out["dep_min"] = min(m["dep_min"] for m in ms)
@@ -120,8 +122,7 @@ def main(argv: list[str] | None = None) -> dict:
         best_c.load_state_dict(ck["best_c"])
         best_u.load_state_dict(ck["best_u"])
         start_it, elapsed0, episodes = ck["iteration"] + 1, ck["elapsed_s"], ck["episodes"]
-        if ck.get("torch_rng") is not None:
-            torch.set_rng_state(ck["torch_rng"])
+        restore_torch_rng(ck, device)
         safe_print(f"[resume] tiếp tục từ iteration {start_it}")
 
     train_log = CSVLogger(run.path / "train_log.csv")
@@ -226,7 +227,7 @@ def main(argv: list[str] | None = None) -> dict:
         if it % ckpt_every == 0 or it == n_iters:
             save_ckpt(last_ckpt, agent=agent.state_dict(), env=env.state_dict(), iteration=it,
                       elapsed_s=elapsed, episodes=episodes, best_c=best_c.state_dict(),
-                      best_u=best_u.state_dict(), torch_rng=torch.get_rng_state())
+                      best_u=best_u.state_dict(), **torch_rng_state(device))
         pbar.set_postfix(r=f"{reward_mean:.3f}", r10=f"{sum(recent) / len(recent):.3f}",
                          viol=f"{row['viol_rate']:.3f}", lam=f"{lam:.2f}", t_ep=f"{ep_time:.1f}s")
     pbar.close()

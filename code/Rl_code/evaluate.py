@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch  # noqa: E402
 
-from common.config_manager import apply_overrides, load_config, set_by_dotted  # noqa: E402
+from common.config_manager import apply_overrides, get_by_dotted, load_config, set_by_dotted  # noqa: E402
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.paths import BASELINE_DIR, resolve_path  # noqa: E402
 from common.run_manager import RunDir  # noqa: E402
@@ -56,16 +56,21 @@ def main() -> None:
                          "--set sweeps.P_J_dBm_values=[-10,-5,0,5,10,15,20,25,30]")
     args = ap.parse_args()
     run_dir = resolve_path(args.run)
+    saved_cfg = load_config(run_dir / "config.yaml")
+    cfg = apply_overrides(saved_cfg, args.overrides)
+    if not args.out and any(get_by_dotted(saved_cfg, key, default) != get_by_dotted(cfg, key, default)
+                            for key, default in (("monet.data_jamming", False),
+                                                 ("monet.data_jam_feedback", True))):
+        ap.error("Dùng --out khi đổi chế độ jam dữ liệu để giữ kết quả của run gốc.")
     out_dir = run_dir
     if args.out:
         import shutil
         out_dir = resolve_path(args.out)
-        if (out_dir / "summary.csv").exists():
+        if out_dir.resolve() == run_dir.resolve() or (out_dir / "summary.csv").exists():
             raise FileExistsError(f"{out_dir} đã có summary.csv — chọn --out khác")
         out_dir.mkdir(parents=True, exist_ok=True)
         if (run_dir / "meta.json").exists():
             shutil.copy2(run_dir / "meta.json", out_dir / "meta.json")
-    cfg = apply_overrides(load_config(run_dir / "config.yaml"), args.overrides)
     if args.device:
         set_by_dotted(cfg, "runtime.device", args.device)
     if args.sweeps:
@@ -80,10 +85,6 @@ def main() -> None:
                       if (run_dir / m).exists()), None)
     if model is None:
         raise FileNotFoundError(f"Không thấy checkpoint trong {run_dir}")
-    if model == "last.pt":
-        ck = torch.load(run_dir / model, map_location=device, weights_only=False)
-        torch.save({"agent": ck["agent"]}, run_dir / "_eval_tmp.pt")
-        model = "_eval_tmp.pt"
     policy = load_policy(cfg, run_dir, model, device)
     run = RunDir(cfg, str(device), resume_dir=out_dir)
     safe_print(f"Đánh giá lại {run_dir.name} với {model}, sweeps={cfg['eval']['final_sweeps']} -> {out_dir}")

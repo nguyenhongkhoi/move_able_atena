@@ -18,7 +18,7 @@ def est_rate_and_grad(env, T: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]
     with torch.enable_grad():
         Tv = T.detach().clone().requires_grad_(True)
         # MONET (2026-11-30): dùng mô hình của env (gốc tọa độ, Gamma0, chi theo Prop. 2.2 khi bật monet)
-        est = env.est_model(Tv)
+        est = env.est_model(Tv, normalize_users=True)
         a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
         W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
         W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))

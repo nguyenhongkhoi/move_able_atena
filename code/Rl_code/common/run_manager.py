@@ -38,6 +38,8 @@ def make_run_id(cfg: dict, now: datetime | None = None) -> str:
     now = now or datetime.now()
     exp = str(cfg.get("experiment") or "default")
     mid = "" if exp == "default" else f"_{exp}"
+    if exp.startswith("monet") and "N" in cfg.get("system", {}):
+        mid += f"_N{cfg['system']['N']}"
     return f"{now:%Y%m%d_%H%M%S}_{algo_tag(cfg)}{mid}_seed{int(cfg.get('seed', 0))}"
 
 

@@ -131,10 +131,10 @@ def wmmse(H: torch.Tensor, Sigma_k: torch.Tensor, G0: torch.Tensor, mu_w: torch.
     return W
 
 
-def sinr(Hc: torch.Tensor, W: torch.Tensor, noise: float = 1.0) -> torch.Tensor:
+def sinr(Hc: torch.Tensor, W: torch.Tensor, noise: float | torch.Tensor = 1.0) -> torch.Tensor:
     """SINR gamma_k = |h_k^H w_k|^2 / (sum_{i≠k} |h_k^H w_i|^2 + sigma^2)   [Eq. (9)].
 
-    Hc [B,K,N] (hàng = h_k), W [B,N,K] -> [B,K].
+    Hc [B,K,N] (hàng = h_k), W [B,N,K] -> [B,K]. noise: scalar hoặc [B,K].
     """
     G = (torch.einsum("bkn,bni->bki", Hc.conj(), W).abs() ** 2)               # |h_k^H w_i|^2
     sig = torch.diagonal(G, dim1=-2, dim2=-1)

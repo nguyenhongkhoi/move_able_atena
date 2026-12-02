@@ -76,8 +76,11 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
             ep_R, ep_Rraw = [], []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
-                    ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n")}
+                    ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n",
+                     "inr_true", "inr_est")}
             dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
+        active = min(B, n_episodes - j * B)
+        s = slice(0, active)
         obs = env.reset(seed=seed_base + j, p_max_dBm=p_max_dBm, mu_a=mu_a)
         if hasattr(policy, "reset_episode"):
             policy.reset_episode(env)
@@ -102,22 +105,26 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
             accRraw += info["R_sum"]
-            sums["viol"] += info["viol"].double().sum()
-            sums["cost"] += c.double().sum()
-            sums["chi"] += info["chi"].sum()
-            sums["margin"] += info["margin_dB"].sum()
-            sums["eta"] += info["eta_mov"].sum()
-            sums["rep"] += info["rep_frac"].sum()
-            sums["muw"] += info["mu_w_log10_rel"].sum()
-            sums["n"] += B
-            valid = info["dep_valid"]
-            sums["dep"] += torch.where(valid, info["dep"], torch.zeros_like(info["dep"])).sum()
+            sums["viol"] += info["viol"][s].double().sum()
+            sums["cost"] += c[s].double().sum()
+            sums["chi"] += info["chi"][s].sum()
+            sums["margin"] += info["margin_dB"][s].sum()
+            sums["eta"] += info["eta_mov"][s].sum()
+            sums["rep"] += info["rep_frac"][s].sum()
+            sums["muw"] += info["mu_w_log10_rel"][s].sum()
+            sums["n"] += active
+            if env.data_jamming:
+                sums["inr_true"] += (info["data_noise_true"][s].mean(-1) - 1.0).sum()
+                sums["inr_est"] += (info["data_noise_est"][s].mean(-1) - 1.0).sum()
+            valid = info["dep_valid"][s]
+            dep = info["dep"][s]
+            sums["dep"] += torch.where(valid, dep, torch.zeros_like(dep)).sum()
             sums["dep_n"] += valid.double().sum()
             if valid.any():
-                dep_min = torch.minimum(dep_min, info["dep"][valid].min())
+                dep_min = torch.minimum(dep_min, dep[valid].min())
             if info["block_end"]:
-                sums["end"] += Rc.sum()
-                sums["end_n"] += B
+                sums["end"] += Rc[s].sum()
+                sums["end_n"] += active
         ep_R.append(accR / env.N_s)
         ep_Rraw.append(accRraw / env.N_s)
     R = torch.cat(ep_R)[:n_episodes]
@@ -136,6 +143,9 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
+    if env.data_jamming:
+        out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
+        out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
     return out
 
 
@@ -190,7 +200,7 @@ def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
 
 
 def run_info(cfg: dict, run: RunDir) -> dict:
-    return {
+    info = {
         "run_id": run.run_id, "algo": cfg.get("algo"), "algo_tag": algo_tag(cfg),
         "antenna_mode": cfg["env"].get("antenna_mode", "ma"), "experiment": cfg.get("experiment", "default"),
         "seed": int(cfg.get("seed", 0)), "N": int(cfg["system"]["N"]), "K": int(cfg["system"]["K"]),
@@ -199,6 +209,15 @@ def run_info(cfg: dict, run: RunDir) -> dict:
         "interface": cfg["env"].get("interface"),
         "is_smoke_test": bool(get_by_dotted(cfg, "runtime.is_smoke_test", False)),
     }
+    if get_by_dotted(cfg, "monet.data_jamming", False):
+        info.update(data_jamming=True, data_jam_feedback=bool(get_by_dotted(cfg, "monet.data_jam_feedback", True)),
+                    jam_measurement_samples=int(get_by_dotted(cfg, "monet.jam_measurement_samples", 64)))
+    if get_by_dotted(cfg, "runtime.benchmark_id"):
+        info.update(benchmark_id=cfg["runtime"]["benchmark_id"],
+                    benchmark_profile=cfg["runtime"].get("benchmark_profile", ""),
+                    benchmark_source_run_id=cfg["runtime"].get("benchmark_source_run_id", ""),
+                    benchmark_batch=cfg["eval"]["eval_batch"])
+    return info
 
 
 def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
@@ -220,6 +239,8 @@ def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
                    f"t={m['inference_time_ms']:.3f} ms/slot")
     eval_time = time.perf_counter() - t0
     info = run_info(cfg, run)
+    if "benchmark_id" in info:
+        info["benchmark_device"] = torch.cuda.get_device_name(device) if device.type == "cuda" else str(device)
     rows = []
     for p in pts:
         m = res[_point_key(p)]
