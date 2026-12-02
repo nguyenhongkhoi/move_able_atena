@@ -14,6 +14,9 @@ Hung-PPO: ppo.lagrangian = false -> chỉ 1 critic (V_r), Lambda ≡ 0.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from copy import deepcopy
+
 import torch
 import torch.nn as nn
 
@@ -143,6 +146,20 @@ class LagPPO:
     def policy_action(self, obs_raw: torch.Tensor) -> torch.Tensor:
         """Hành động tất định khi đánh giá: a = tanh(mu(s))."""
         return self.actor.deterministic(self.norm(obs_raw))
+
+    def inference_action(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Tạo hàm suy luận cho checkpoint đã chọn, giữ nguyên actor và optimizer dùng để train."""
+        if self.net_info["net_type"] != "amplitude_mlp":
+            return self.policy_action
+
+        actor = deepcopy(self.actor).eval().requires_grad_(False)
+        actor.mean[0] = actor.mean[0].freeze()
+
+        @torch.no_grad()
+        def action(obs_raw: torch.Tensor) -> torch.Tensor:
+            return actor.deterministic(self.norm(obs_raw))
+
+        return action
 
     def set_lr(self, frac_done: float) -> float:
         p = self.cfg["ppo"]

@@ -1,0 +1,10 @@
+# Actor VQC ma hoa bien do kieu QIMARL, critic MLP.
+_base_: ppo_fourier_mlp.yaml
+
+algo: qppo_amplitude_mlp
+
+network:
+  type: amplitude_mlp
+  amplitude:
+    n_qubits: 4
+    n_layers: 2

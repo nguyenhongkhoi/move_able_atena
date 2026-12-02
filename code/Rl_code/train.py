@@ -44,7 +44,7 @@ def train_eval_points(cfg: dict) -> list[tuple[float, float]]:
 
 
 def evaluate_during_train(cfg, agent, device) -> dict:
-    pol = NetPolicy(agent.policy_action)
+    pol = NetPolicy(agent.inference_action())
     n = int(cfg["eval"].get("n_eval_ep_during_train", 32))
     val_seed = cfg["eval"].get("validation_seed_base")
     ms = [evaluate_point(cfg, pol, p, m, n, device, seed_base=val_seed, timing=False)
@@ -242,7 +242,7 @@ def main(argv: list[str] | None = None) -> dict:
             chosen = name
             break
     safe_print(f"Train xong ({fmt_hms(train_time)}). Đánh giá cuối với {chosen} ...")
-    summary = final_evaluation(cfg, NetPolicy(agent.policy_action), run, device, train_time_s=train_time,
+    summary = final_evaluation(cfg, NetPolicy(agent.inference_action()), run, device, train_time_s=train_time,
                                extra={"model_used": chosen, "lambda_final": agent.lam})
     run.finish(train_time_s=train_time, model_used=chosen)
     safe_print(f"Tổng thời gian run: {fmt_hms(elapsed0 + timer.elapsed + summary['eval_time_s'])} -> {run.path}")

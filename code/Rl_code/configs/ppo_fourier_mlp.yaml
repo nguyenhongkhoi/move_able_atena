@@ -1,0 +1,23 @@
+# Actor Fourier hien tai, dung cung critic MLP voi actor ma hoa bien do.
+_base_: ppo_fourier.yaml
+_experiment_: monet_fd
+
+algo: ppo_fourier_mlp
+
+network:
+  type: fourier_mlp
+  critic_hidden: [50, 50]
+
+system:
+  N: 6
+
+power:
+  p_max_eval_dBm: [30]
+  summary_p_max_dBm: 30
+
+eval:
+  final_sweeps: [p_max]
+  n_eval_ep_final: 200
+
+runtime:
+  results_root: results_monet_actor_trial_fd

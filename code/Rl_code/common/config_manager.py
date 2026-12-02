@@ -96,15 +96,19 @@ def apply_overrides(cfg: dict, overrides: list[str] | None) -> dict:
 
 def load_config(path: str | Path, overrides: list[str] | None = None,
                 extra: dict | None = None) -> dict:
-    """Đọc YAML, hỗ trợ khóa `_base_` (đường dẫn tới config gốc để kế thừa),
-    rồi merge `extra` (dict) và `overrides` (list 'k=v')."""
-    cfg = load_yaml(path)
-    base_path = cfg.pop("_base_", None)
+    """Merge config gốc, `_experiment_`, YAML hiện tại, `extra`, rồi `overrides`."""
+    settings = load_yaml(path)
+    base_path = settings.pop("_base_", None)
+    experiment = settings.pop("_experiment_", None)
+    cfg = {}
     if base_path:
         base_file = resolve_path(base_path, Path(resolve_path(path)).parent)
         if not base_file.exists():
             base_file = resolve_path(base_path)
-        cfg = deep_merge(load_config(base_file), cfg)
+        cfg = load_config(base_file)
+    if experiment:
+        cfg = apply_experiment(cfg, experiment)
+    cfg = deep_merge(cfg, settings)
     if extra:
         cfg = deep_merge(cfg, extra)
     return apply_overrides(cfg, overrides)

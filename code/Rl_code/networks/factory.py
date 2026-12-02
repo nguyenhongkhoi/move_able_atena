@@ -6,16 +6,19 @@
     mlp_matched  : MLP cùng độ sâu với actor_hidden / critic_hidden, độ rộng chọn để số tham số
                    ≈ bản VQC cùng cấu hình network.vqc (baseline "MLP cùng số tham số")
     fourier      : actor và critic cổ điển với đặc trưng lượng giác lấy cảm hứng từ VQC
+    fourier_mlp  : actor Fourier + critic MLP
+    amplitude_mlp: actor VQC mã hóa biên độ + critic MLP
 """
 from __future__ import annotations
 
 import torch.nn as nn
 
+from .amplitude import AmplitudeFeatures
 from .fourier import FourierFeatures, FourierValueNet
 from .mlp import GaussianActor, ValueNet, mlp
 from .vqc import QuantumGaussianActor, QuantumValueNet, vqc_cfg
 
-NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier")
+NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier", "fourier_mlp", "amplitude_mlp")
 
 
 def n_params(m: nn.Module) -> int:
@@ -54,10 +57,15 @@ def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | Non
         if margin_head:
             raise ValueError("network.margin_head chưa hỗ trợ actor VQC -> đặt margin_head.enabled=false")
         return QuantumGaussianActor(obs_dim, act_dim, vqc_cfg(n_cfg), n_cfg["log_std_init"])
-    if t == "fourier":
+    if t in ("fourier", "fourier_mlp", "amplitude_mlp"):
         if margin_head:
-            raise ValueError("fourier: đặt network.margin_head.enabled=false")
-        features = FourierFeatures(obs_dim, vqc_cfg(n_cfg))
+            raise ValueError(f"{t}: đặt network.margin_head.enabled=false")
+        if t == "amplitude_mlp":
+            amplitude = n_cfg.get("amplitude") or {}
+            features = AmplitudeFeatures(obs_dim, int(amplitude.get("n_qubits", 4)),
+                                         int(amplitude.get("n_layers", 2)))
+        else:
+            features = FourierFeatures(obs_dim, vqc_cfg(n_cfg))
         readout = mlp(features.out_dim, [], act_dim, out_gain=0.01)
         return GaussianActor(obs_dim, act_dim, [], log_std_init=n_cfg["log_std_init"],
                              mean_network=nn.Sequential(features, readout[0]))

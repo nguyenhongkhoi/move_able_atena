@@ -57,6 +57,77 @@ def test_fourier_networks_follow_the_monet_agent_interface():
     assert n_params(build_critic(172, qc_cfg)) - n_params(critic) == 64
 
 
+def test_actor_trial_uses_shared_critic_and_equivalent_frozen_amplitude():
+    from networks.amplitude import AmplitudeFeatures
+    from networks.factory import build_actor, build_critic, n_params
+    from networks.fourier import FourierFeatures
+    from networks.mlp import ValueNet
+
+    amplitude = load_config(CFG.with_name("qppo_amplitude_mlp.yaml"))["network"]
+    fourier = load_config(CFG.with_name("ppo_fourier_mlp.yaml"))["network"]
+    obs_dim, act_dim = 172, 19
+    critics = [build_critic(obs_dim, cfg) for cfg in (amplitude, fourier)]
+    assert all(isinstance(critic, ValueNet) for critic in critics)
+    assert n_params(critics[0]) == n_params(critics[1])
+    actor = build_actor(obs_dim, act_dim, amplitude)
+    features = actor.mean[0]
+    assert isinstance(features, AmplitudeFeatures)
+    assert isinstance(build_actor(obs_dim, act_dim, fourier).mean[0], FourierFeatures)
+
+    unitary = features.unitary()
+    torch.testing.assert_close(unitary.mH @ unitary, torch.eye(16, dtype=unitary.dtype), rtol=2e-5, atol=2e-6)
+    obs = torch.cat([torch.zeros(1, obs_dim), torch.randn(7, obs_dim)])
+    mean = actor.mean_fn(obs)
+    assert mean.shape == (8, act_dim)
+    mean.square().sum().backward()
+    for param in (features.enc.weight, features.local_angles, features.strong_angles):
+        assert torch.isfinite(param.grad).all() and torch.any(param.grad != 0)
+    frozen = features.freeze()
+    torch.testing.assert_close(frozen(obs), features(obs), rtol=2e-5, atol=2e-6)
+    actor.mean[0] = frozen
+    torch.testing.assert_close(actor.mean_fn(obs), mean, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("name", ["qppo_amplitude_mlp", "ppo_fourier_mlp"])
+def test_actor_trial_full_duplex_config_and_checkpoint(name, tmp_path):
+    import argparse
+    import json
+
+    from agents import LagPPO
+    from common.config_manager import add_common_args, config_from_args
+    from evaluate import load_policy
+    from monet_plan import build_jobs
+
+    plan_path = CFG.parent.parent / "plans" / "monet_actor_trial.json"
+    jobs = build_jobs(json.loads(plan_path.read_text(encoding="utf-8")))
+    job = next(job for job in jobs if job["method"] == name)
+    parser = add_common_args(argparse.ArgumentParser())
+    cfg = config_from_args(parser.parse_args(job["args"]))
+    direct = config_from_args(parser.parse_args(["--config", str(CFG.with_name(f"{name}.yaml"))]))
+    assert cfg == direct
+    assert cfg["experiment"] == "monet_fd"
+    assert cfg["eval"]["validation_seed_base"] != cfg["eval"]["eval_seed_base"]
+    set_by_dotted(cfg, "time.N_s", 4)
+    set_by_dotted(cfg, "time.T_b", 2)
+    device = torch.device("cpu")
+    env = CovertMAEnv(cfg, n_envs=2, device=device)
+    assert env.data_jamming and env.data_jam_feedback
+    env.skip_obs_features = True
+    obs = env.reset(seed=2, p_max_dBm=30)
+    assert obs.shape == (2, 172) and env.act_dim == 19
+    assert torch.all(env.mon["data_noise_true"] > 1)
+
+    agent = LagPPO(env.obs_dim, env.act_dim, cfg, device)
+    agent.obs_rms.update(obs)
+    actor = agent.actor
+    torch.save({"agent": agent.state_dict()}, tmp_path / "best_model.pt")
+    expected = agent.policy_action(obs)
+    torch.testing.assert_close(agent.inference_action()(obs), expected, rtol=2e-5, atol=2e-6)
+    assert agent.actor is actor and all(param.requires_grad for param in actor.parameters())
+    policy = load_policy(cfg, tmp_path, "best_model.pt", device)
+    torch.testing.assert_close(policy.act(env, obs), expected, rtol=2e-5, atol=2e-6)
+
+
 def test_full_duplex_observation_and_block_feedback():
     for antennas, obs_dim in ((4, 142), (6, 172), (8, 202)):
         env = CovertMAEnv(_cfg("monet_fd", system__N=antennas), n_envs=2, device="cpu")

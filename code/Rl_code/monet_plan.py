@@ -44,6 +44,10 @@ ALGOS: dict[str, dict] = {
     # ---- agent đề xuất (train)
     "qppo": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/qppo.yaml"], learned=True, cost=8),
     "qppo_hybrid": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/qppo_hybrid.yaml"], learned=True, cost=8),
+    "qppo_amplitude_mlp": dict(script=f"{RL}/train.py",
+                               args=["--config", f"{RL}/configs/qppo_amplitude_mlp.yaml"], learned=True, cost=8),
+    "ppo_fourier_mlp": dict(script=f"{RL}/train.py",
+                            args=["--config", f"{RL}/configs/ppo_fourier_mlp.yaml"], learned=True, cost=8),
     "ppo_mlp_matched": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/ppo_mlp_matched.yaml"], learned=True, cost=8),
     "lagppo_mlp": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/default.yaml"], learned=True, cost=8),
     "qppo_scratch": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/qppo_scratch.yaml"], learned=True, cost=8),

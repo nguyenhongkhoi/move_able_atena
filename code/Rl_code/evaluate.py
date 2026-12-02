@@ -36,7 +36,7 @@ def load_policy(cfg: dict, run_dir: Path, model: str, device) -> NetPolicy:
     from agents import LagPPO  # noqa: E402
     agent = LagPPO(env.obs_dim, env.act_dim, cfg, device, cond_idx=env.obs_cond_idx)   # F4
     agent.load_state_dict(ck["agent"], load_opt=False)
-    return NetPolicy(agent.policy_action)
+    return NetPolicy(agent.inference_action())
 
 
 def main() -> None:
