@@ -74,11 +74,12 @@ def main(argv: list[str] | None = None) -> dict:
     device = resolve_device(runtime.get("device", "auto"))
     reserve_mib = runtime.get("cuda_reserve_mib")
     if device.type == "cuda" and reserve_mib is not None:
-        free, total = torch.cuda.mem_get_info(device)
+        device_index = torch.cuda.current_device() if device.index is None else device.index
+        free, total = torch.cuda.mem_get_info(device_index)
         budget = free - int(reserve_mib) * 2 ** 20
         if budget <= 0 or float(reserve_mib) < 0:
             raise ValueError(f"runtime.cuda_reserve_mib={reserve_mib}, GPU còn {free // 2 ** 20} MiB")
-        torch.cuda.set_per_process_memory_fraction(budget / total, device)
+        torch.cuda.set_per_process_memory_fraction(budget / total, device_index)
         safe_print(f"CUDA: trần cấp phát PyTorch {budget // 2 ** 20} MiB (để lại {reserve_mib} MiB dự phòng)")
     seed = int(cfg.get("seed", 0))
     set_global_seed(seed)
