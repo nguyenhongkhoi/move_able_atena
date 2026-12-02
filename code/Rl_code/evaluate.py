@@ -58,9 +58,14 @@ def main() -> None:
     run_dir = resolve_path(args.run)
     saved_cfg = load_config(run_dir / "config.yaml")
     cfg = apply_overrides(saved_cfg, args.overrides)
+    if args.sweeps:
+        set_by_dotted(cfg, "eval.final_sweeps", [s.strip() for s in args.sweeps.split(",") if s.strip()])
+    if "jam_corr" in cfg["eval"]["final_sweeps"] and not args.out:
+        ap.error("Sweep jam_corr cần --out để giữ kết quả của run gốc.")
     if not args.out and any(get_by_dotted(saved_cfg, key, default) != get_by_dotted(cfg, key, default)
                             for key, default in (("monet.data_jamming", False),
-                                                 ("monet.data_jam_feedback", True))):
+                                                 ("monet.data_jam_feedback", True),
+                                                 ("monet.data_fading_corr", 1.0))):
         ap.error("Dùng --out khi đổi chế độ jam dữ liệu để giữ kết quả của run gốc.")
     out_dir = run_dir
     if args.out:
@@ -73,8 +78,6 @@ def main() -> None:
             shutil.copy2(run_dir / "meta.json", out_dir / "meta.json")
     if args.device:
         set_by_dotted(cfg, "runtime.device", args.device)
-    if args.sweeps:
-        set_by_dotted(cfg, "eval.final_sweeps", [s.strip() for s in args.sweeps.split(",") if s.strip()])
     if args.n_ep:
         set_by_dotted(cfg, "eval.n_eval_ep_final", args.n_ep)
     device = resolve_device(cfg["runtime"].get("device", "auto"))

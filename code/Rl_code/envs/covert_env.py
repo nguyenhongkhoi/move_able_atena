@@ -187,6 +187,9 @@ class CovertMAEnv:
             self.jam_measurement_samples = mc.get("jam_measurement_samples", 64)
             if type(self.jam_measurement_samples) is not int or self.jam_measurement_samples < 1:
                 raise ValueError("monet.jam_measurement_samples phải là số nguyên dương")
+            self.data_fading_corr = float(mc.get("data_fading_corr", 1.0))
+            if not 0.0 <= self.data_fading_corr <= 1.0:
+                raise ValueError("monet.data_fading_corr phải nằm trong [0, 1]")
 
     def _monet_episode(self, train: bool = False) -> None:
         """Rút AoD warden (cố định), ước lượng theo block, sai số gain theo slot (common random numbers).
@@ -244,14 +247,16 @@ class CovertMAEnv:
         if self.data_jamming:
             # Dùng nhánh RNG riêng để pilot-only và full-duplex giữ cùng mẫu kênh AP.
             self.mon["data_noise_true"], self.mon["data_noise_est"] = self.sampler.sample_data_interference(
-                self.geo, p_j_w, nB, self.jam_measurement_samples, self.data_gen)
+                self.geo, p_j_w, nB, self.jam_measurement_samples, self.data_gen,
+                slots_per_block=self.T_b, fading_corr=self.data_fading_corr)
 
     def user_noise(self, oracle: bool = False) -> float | torch.Tensor:
-        """Q/sigma² của block hiện tại. Giá trị thật dành cho chấm điểm và perfect CSI."""
+        """Q/sigma² thật của slot hoặc báo cáo tại đầu block hiện tại."""
         if not self.data_jamming:
             return 1.0
-        key = "data_noise_true" if oracle else "data_noise_est"
-        return self.mon[key][:, self.block_idx]
+        if oracle:
+            return self.mon["data_noise_true"][:, self.block_idx, self._slot() % self.T_b]
+        return self.mon["data_noise_est"][:, self.block_idx]
 
     def _slot(self) -> int:
         return min(self.t, self.N_s - 1)

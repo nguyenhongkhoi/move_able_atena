@@ -74,6 +74,24 @@ def test_full_duplex_observation_and_block_feedback():
         torch.testing.assert_close(obs[:, -3:], reported[:, 1].log().float())
 
 
+def test_data_jam_drift_preserves_first_slot_and_feedback():
+    block = CovertMAEnv(_cfg("monet_fd"), n_envs=4, device="cpu")
+    drifting = CovertMAEnv(_cfg("monet_fd", monet__data_fading_corr=0.8), n_envs=4, device="cpu")
+    for env in (block, drifting):
+        env.skip_obs_features = True
+        env.reset(seed=7, p_max_dBm=30)
+
+    static_noise = block.mon["data_noise_true"]
+    drifting_noise = drifting.mon["data_noise_true"]
+    torch.testing.assert_close(static_noise[:, :, 0], drifting_noise[:, :, 0], rtol=0, atol=0)
+    torch.testing.assert_close(block.mon["data_noise_est"], drifting.mon["data_noise_est"], rtol=0, atol=0)
+    assert torch.any(drifting_noise[:, :, 1] != drifting_noise[:, :, 0])
+    torch.testing.assert_close(block.user_noise(oracle=True), drifting.user_noise(oracle=True), rtol=0, atol=0)
+    drifting.step_controls(W_fixed=drifting.W_prev)
+    torch.testing.assert_close(drifting.user_noise(oracle=True), drifting_noise[:, 0, 1], rtol=0, atol=0)
+    torch.testing.assert_close(drifting.user_noise(), block.user_noise(), rtol=0, atol=0)
+
+
 def test_full_duplex_same_pilot_channel_and_detector_but_rate_uses_true_interference():
     pilot = CovertMAEnv(_cfg("monet_fd_pilot_control"), n_envs=3, device="cpu")
     fd = CovertMAEnv(_cfg("monet_fd", monet__data_jam_feedback=False), n_envs=3, device="cpu")

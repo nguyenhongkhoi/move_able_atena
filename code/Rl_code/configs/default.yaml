@@ -159,6 +159,7 @@ monet:                           # MONET (2026-11-30): bật bằng --experiment
   self_interference: 0.0         # kappa_SI; full-duplex hiện dùng khử lý tưởng
   jam_measurement_samples: 64    # số mẫu năng lượng / user / block, mặc định tạm
   data_jam_feedback: true        # false chỉ dùng khi stress test checkpoint pilot-only giữ nguyên
+  data_fading_corr: 1.0          # tương quan phức Willie-user giữa hai slot trong block
   P_J_train_dBm: [-10.0, 30.0]   # lúc TRAIN: mỗi episode/instance rút P_J ~ U[-10, 30] dBm (tác giả 2026-12-01:
                                  #   phải jam lúc train để agent học tránh active warden); null = dùng P_J_dBm
   P_J_dBm: 20.0                  # [CHƯA CHỐT] P_J lúc ĐÁNH GIÁ (summary + sweep p_max, eps_a); sweep P_J ghi đè
@@ -182,6 +183,7 @@ sweeps:                          # tác giả chốt 2026-11-06 (K = 4 cố đ�
   eval_p_max_dBm: 30             # p_max cho các sweep N, L, mu_a
   eps_a_values: [0.0, 0.005, 0.01, 0.02, 0.05, 0.1]   # MONET H1/H2 (rad)
   P_J_dBm_values: [-10, 0, 10, 20, 30]                # MONET H5 (sweep v_w đã bỏ 2026-12-01: warden đứng yên)
+  jam_corr_values: [1.0, 0.95, 0.8]                    # stress test độ cũ của báo cáo nhiễu
 
 runtime:
   device: auto                   # máy chạy khác máy viết code (CLAUDE.md 6.1)

@@ -101,22 +101,36 @@ class ChannelSampler:
         self.path_mask = mask
 
     def sample_data_interference(self, geo: EpisodeGeometry, p_j_w: torch.Tensor,
-                                 n_blocks: int, n_meas: int, gen: torch.Generator
+                                 n_blocks: int, n_meas: int, gen: torch.Generator, *,
+                                 slots_per_block: int, fading_corr: float = 1.0
                                  ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Nhiễu tổng thật/đo được [B, nB, K], chuẩn hóa theo nhiễu nền user."""
+        """Nhiễu thật theo slot [B, nB, Tb, K] và báo cáo đầu block [B, nB, K]."""
         bearing = uniform(geo.dist_m.shape, 0.0, 2.0 * math.pi, gen, self.device)
         xy = geo.dist_m[..., None] * torch.stack([bearing.cos(), bearing.sin()], dim=-1)
         distance = torch.linalg.vector_norm(xy[:, 1:] - xy[:, :1], dim=-1).clamp_min(1.0)
         gain = self.beta0 * distance.pow(-self.alpha) / self.noise_w
         shape = (geo.dist_m.shape[0], n_blocks, self.K)
-        link = (p_j_w[:, None, None] * gain[:, None, :]).sqrt() * crandn(shape, gen, self.device)
-        noise_true = 1.0 + link.abs().square()
+        link_scale = (p_j_w[:, None, None] * gain[:, None, :]).sqrt()
+        link = link_scale * crandn(shape, gen, self.device)
         # Willie phát cùng một chuỗi mẫu đến các user, mỗi user có nhiễu thu riêng.
         jam_samples = crandn((shape[0], n_blocks, 1, n_meas), gen, self.device)
         receiver_noise = crandn((*shape, n_meas), gen, self.device)
         samples = link[..., None] * jam_samples + receiver_noise
         noise_est = samples.abs().square().mean(-1).clamp_min(1.0)
-        return noise_true, noise_est
+        first = 1.0 + link.abs().square()
+        if fading_corr == 1.0 or slots_per_block == 1:
+            return first.unsqueeze(2).expand(-1, -1, slots_per_block, -1), noise_est
+
+        # AR(1) trên hệ số phức, giữ nguyên phương sai biên. Rút sau lượt đo để giữ
+        # cùng mẫu đầu block và cùng báo cáo giữa các mức tương quan khi cùng seed.
+        innovation_shape = (shape[0], n_blocks, slots_per_block - 1, self.K)
+        innovations = crandn(innovation_shape, gen, self.device)
+        innovations = innovations * (math.sqrt(1.0 - fading_corr**2) * link_scale.unsqueeze(2))
+        per_slot = [first]
+        for innovation in innovations.unbind(dim=2):
+            link = fading_corr * link + innovation
+            per_slot.append(1.0 + link.abs().square())
+        return torch.stack(per_slot, dim=2), noise_est
 
     # ---------------------------------------------------------------- episode
     def sample_geometry(self, B: int, gen: torch.Generator, mu_a: torch.Tensor) -> EpisodeGeometry:

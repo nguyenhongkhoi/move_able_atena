@@ -153,6 +153,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
 MONET_SWEEPS = {
     "eps_a": ("monet.eps_a_max", "eps_a_values"),
     "P_J": ("monet.P_J_dBm", "P_J_dBm_values"),
+    "jam_corr": ("monet.data_fading_corr", "jam_corr_values"),
 }   # sweep v_w đã bỏ 2026-12-01 (warden đứng yên)
 
 
@@ -191,8 +192,12 @@ def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
         elif s in MONET_SWEEPS:
             # MONET: H1/H2 eps_a, H5 P_J — mỗi điểm đặt một khóa cấu hình
             key, values_key = MONET_SWEEPS[s]
-            for v in sw.get(values_key, []):
-                pts.append({"sweep": s, "x": float(v), "p_max_dBm": eval_p, "mu_a": mu0, "set": {key: float(v)}})
+            if s == "jam_corr" and not get_by_dotted(cfg, "monet.data_jamming", False):
+                raise ValueError("jam_corr cần monet.data_jamming=true")
+            values = sw.get(values_key, [1.0, 0.95, 0.8] if s == "jam_corr" else [])
+            for v in map(float, values):
+                overrides = {} if s == "jam_corr" and v == get_by_dotted(cfg, key, 1.0) else {key: v}
+                pts.append({"sweep": s, "x": v, "p_max_dBm": eval_p, "mu_a": mu0, "set": overrides})
         else:
             raise ValueError(f"sweep không hỗ trợ: {s}")
     summary_key = (float(cfg["power"].get("summary_p_max_dBm", eval_p)), mu0)
