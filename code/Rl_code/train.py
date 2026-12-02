@@ -70,7 +70,16 @@ def main(argv: list[str] | None = None) -> dict:
                                                      formatter_class=argparse.RawDescriptionHelpFormatter))
     args = parser.parse_args(argv)
     cfg = config_from_args(args)
-    device = resolve_device(cfg["runtime"].get("device", "auto"))
+    runtime = cfg["runtime"]
+    device = resolve_device(runtime.get("device", "auto"))
+    reserve_mib = runtime.get("cuda_reserve_mib")
+    if device.type == "cuda" and reserve_mib is not None:
+        free, total = torch.cuda.mem_get_info(device)
+        budget = free - int(reserve_mib) * 2 ** 20
+        if budget <= 0 or float(reserve_mib) < 0:
+            raise ValueError(f"runtime.cuda_reserve_mib={reserve_mib}, GPU còn {free // 2 ** 20} MiB")
+        torch.cuda.set_per_process_memory_fraction(budget / total, device)
+        safe_print(f"CUDA: trần cấp phát PyTorch {budget // 2 ** 20} MiB (để lại {reserve_mib} MiB dự phòng)")
     seed = int(cfg.get("seed", 0))
     set_global_seed(seed)
     run = RunDir(cfg, str(device), resume_dir=args.resume)
