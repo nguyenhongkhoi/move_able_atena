@@ -61,7 +61,8 @@ def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | Non
         n, k, paths = n_cfg["motion_shape"]
         if act_dim != 2 * n or margin_head:
             raise ValueError("The antenna motion actor needs exactly two actions per antenna")
-        mean = AntennaMotionMean(obs_dim, n, k, paths, int(n_cfg["motion_width"]))
+        mean = AntennaMotionMean(obs_dim, n, k, paths, int(n_cfg["motion_width"]),
+                                 pairwise=bool(n_cfg.get("motion_pairwise", False)))
         return GaussianActor(obs_dim, act_dim, [], log_std_init=n_cfg["log_std_init"], mean_network=mean)
     if t in ("vqc", "hybrid"):
         if margin_head:

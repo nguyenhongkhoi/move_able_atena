@@ -1,0 +1,9 @@
+_base_: monet_pga_motion_imitation.yaml
+algo: motion_imitation_diagnostic
+imitation_diagnostics:
+  teacher_rollouts: 4
+  student_rollouts: 4
+  epoch_milestones: [30, 60, 120]
+  pairwise_width: 59
+runtime:
+  results_root: results_monet_motion_imitation_diagnostics
