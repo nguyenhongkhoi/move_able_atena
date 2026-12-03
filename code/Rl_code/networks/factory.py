@@ -8,9 +8,11 @@
     fourier      : actor và critic cổ điển với đặc trưng lượng giác lấy cảm hứng từ VQC
     fourier_mlp  : actor Fourier + critic MLP
     amplitude_mlp: actor VQC mã hóa biên độ + critic MLP
+    mlp_matched_amp: actor MLP ghép tham số với amplitude_mlp, critic MLP giữ cấu hình
 """
 from __future__ import annotations
 
+import torch
 import torch.nn as nn
 
 from .amplitude import AmplitudeFeatures
@@ -18,7 +20,7 @@ from .fourier import FourierFeatures, FourierValueNet
 from .mlp import GaussianActor, ValueNet, mlp
 from .vqc import QuantumGaussianActor, QuantumValueNet, vqc_cfg
 
-NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier", "fourier_mlp", "amplitude_mlp")
+NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier", "fourier_mlp", "amplitude_mlp", "mlp_matched_amp")
 
 
 def n_params(m: nn.Module) -> int:
@@ -63,7 +65,9 @@ def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | Non
         if t == "amplitude_mlp":
             amplitude = n_cfg.get("amplitude") or {}
             features = AmplitudeFeatures(obs_dim, int(amplitude.get("n_qubits", 4)),
-                                         int(amplitude.get("n_layers", 2)))
+                                         int(amplitude.get("n_layers", 2)),
+                                         readout=amplitude.get("readout", "zz_ring"),
+                                         local_block=amplitude.get("local_block", True))
         else:
             features = FourierFeatures(obs_dim, vqc_cfg(n_cfg))
         readout = mlp(features.out_dim, [], act_dim, out_gain=0.01)
@@ -75,6 +79,14 @@ def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | Non
             raise ValueError("mlp_matched: đặt network.margin_head.enabled=false (so sánh cùng kiến trúc VQC)")
         target = n_params(QuantumGaussianActor(obs_dim, act_dim, vqc_cfg(n_cfg), n_cfg["log_std_init"]))
         h = matched_width(obs_dim, len(hidden), act_dim, target, extra=act_dim)   # extra = log_std
+        hidden = [h] * len(hidden)
+    elif t == "mlp_matched_amp":
+        if margin_head:
+            raise ValueError("mlp_matched_amp cần tắt margin head để ghép với amplitude_mlp")
+        # Đếm chính từ actor tham chiếu, giữ nguyên chuỗi RNG khởi tạo cho MLP.
+        with torch.random.fork_rng(devices=[]):
+            ref = build_actor(obs_dim, act_dim, {**n_cfg, "type": "amplitude_mlp"})
+        h = matched_width(obs_dim, len(hidden), act_dim, n_params(ref), extra=act_dim)
         hidden = [h] * len(hidden)
     return GaussianActor(obs_dim, act_dim, hidden, n_cfg["activation"], n_cfg["log_std_init"],
                          n_cfg.get("ortho_init", True), margin_head=margin_head, cond_idx=cond_idx)

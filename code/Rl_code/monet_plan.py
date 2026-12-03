@@ -46,6 +46,8 @@ ALGOS: dict[str, dict] = {
     "qppo_hybrid": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/qppo_hybrid.yaml"], learned=True, cost=8),
     "qppo_amplitude_mlp": dict(script=f"{RL}/train.py",
                                args=["--config", f"{RL}/configs/qppo_amplitude_mlp.yaml"], learned=True, cost=8),
+    "ppo_mlp_matched_amp": dict(script=f"{RL}/train.py",
+                                args=["--config", f"{RL}/configs/ppo_mlp_matched_amp.yaml"], learned=True, cost=8),
     "ppo_fourier_mlp": dict(script=f"{RL}/train.py",
                             args=["--config", f"{RL}/configs/ppo_fourier_mlp.yaml"], learned=True, cost=8),
     "ppo_mlp_matched": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/ppo_mlp_matched.yaml"], learned=True, cost=8),
@@ -73,6 +75,13 @@ ALGOS: dict[str, dict] = {
     "pga_oracle_best": dict(script=f"{BL}/pga_oracle/run.py", args=["--config", f"{BL}/configs/pga_oracle_best.yaml"], cost=4),
     "bsum_chi_ma": dict(script=f"{BL}/bsum_pda/run.py", args=[], cost=6),
 }
+
+for name, override in (
+    ("qppo_amplitude_all", {"network.amplitude.readout": "z_zz_all"}),
+    ("qppo_amplitude_6q", {"network.amplitude.n_qubits": 6}),
+    ("qppo_amplitude_no_local", {"network.amplitude.local_block": False}),
+):
+    ALGOS[name] = {**ALGOS["qppo_amplitude_mlp"], "set": {"algo": name, **override}}
 
 
 def fmt(v) -> str:
@@ -142,8 +151,19 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("plan")
     ap.add_argument("--out_dir", default="tools_runner/jobs")
     ap.add_argument("--list", action="store_true", help="chỉ in job, không ghi file")
+    ap.add_argument("--seed", type=int, action="append", help="chọn seed cụ thể, dùng lặp lại nếu cần")
+    ap.add_argument("--antennas", type=int, nargs="+", help="ghi đè lưới system.N trong plan")
+    ap.add_argument("--algo", action="append", help="chỉ lấy thuật toán này trong plan, dùng lặp lại nếu cần")
     a = ap.parse_args(argv)
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    if a.seed is not None:
+        plan["seeds"] = list(dict.fromkeys(a.seed))
+    if a.antennas is not None:
+        plan.setdefault("grid", {})["system.N"] = list(dict.fromkeys(a.antennas))
+    if a.algo is not None:
+        if not set(a.algo) <= set(plan["algos"]):
+            ap.error("--algo phải có trong plan")
+        plan["algos"] = list(dict.fromkeys(a.algo))
     jobs = build_jobs(plan)
     per_machine, load = assign(jobs, plan.get("machines") or {"local": 1})
     out_dir = Path(a.out_dir)

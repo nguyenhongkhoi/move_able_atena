@@ -133,3 +133,55 @@ $python = 'D:\workspaceq\venv\Scripts\python.exe'
   `tools_runner/monet_runner.ps1 -Repo <dir> -Jobs <file> -Stream A -Tag <t> [-Setup] [-Affinity mask]` mỗi luồng (WMI).
 - Đánh giá lại agent đã train với lưới khác, KHÔNG ghi đè run gốc:
   `python code/Rl_code/evaluate.py --run results_static/qppo_ma/<run_id> --out results_static/qppo_ma/<run_id>_pjdense --sweeps P_J --set sweeps.P_J_dBm_values=[-10,-5,0,5,10,15,20,25,30]`
+
+## 6. Giao thức QIMARL cho Proposed Hybrid biên độ
+
+Nhánh `exp/monet-qimarl-protocol` tách từ `f4fc775`. Các plan sau sinh danh sách lệnh, thực hiện trên máy chạy sau khi được duyệt.
+
+| Cấu hình / plan | Nội dung |
+|---|---|
+| `qppo_amplitude_mlp.yaml` | Proposed 4 qubit, ZZ vòng, có khối cục bộ |
+| `ppo_mlp_matched_amp.yaml` | MLP tự chọn độ rộng gần số tham số actor Hybrid, critic giữ `[50,50]` |
+| `plans/monet_qimarl_table.json` | Ba actor, cùng critic, $N=6$, seed 0–4, chọn checkpoint trên validation |
+| `plans/monet_qimarl_ablation.json` | `z_zz_all`, 6 qubit với `zz_ring`, và `local_block=false`. Plan có seed 0–2, lấy `--seed 0` cho vòng đầu |
+| `plans/monet_qimarl_robust.json` | CPU, GS-Full $w_\rho\in\{0.3,1,3\}$, validation. Chạy khi máy rảnh |
+
+`eval.channel_sampling=cpu` sinh hình học, gain, sai số ước lượng và nhiễu Willie–user trên CPU, sau đó đưa
+tensor sang thiết bị đánh giá. Các phương pháp cùng seed base, cấu hình kênh và batch 50 dùng cùng mẫu.
+Cấu hình cũ mặc định theo thiết bị như trước. `network.amplitude.readout=z_zz_all` cho 10 đầu đo ở 4 qubit.
+`network.amplitude.local_block=false` bỏ khối cục bộ và giữ các lớp strongly entangling.
+
+Sinh lệnh để kiểm tra trước khi chạy:
+
+```powershell
+python code/Rl_code/monet_plan.py code/Rl_code/plans/monet_qimarl_table.json --list
+python code/Rl_code/monet_plan.py code/Rl_code/plans/monet_qimarl_ablation.json --seed 0 --list
+python code/Rl_code/monet_plan.py code/Rl_code/plans/monet_qimarl_table.json --antennas 4 8 --algo qppo_amplitude_mlp --list
+```
+
+Giữ validation `200000` để chọn checkpoint. Sau khi chốt, dùng seed base test độc lập **760000**, 200 episode
+mỗi điểm. $N=6$ có điều kiện chuẩn, $P_J=35$ dBm ngoài miền train $[-10,30]$, sai số AoD lớn với
+`eps_a_max=0.05` và `c_a=0.10`, cùng stress `data_fading_corr=0.8`. Ba stress chạy riêng.
+$N=8$ có dòng chuẩn từ checkpoint train cho 8 anten.
+
+```powershell
+$python = 'D:\workspaceq\venv\Scripts\python.exe'
+& $python code/Rl_code/evaluate.py --run '<run-validation>' --qimarl-test --device cuda:0 --out '<test-root>/<run-id>'
+```
+
+Baseline không học dùng entry point riêng với `--experiment monet_fd --seed 0 --set system.N=6 --set eval.qimarl_split=test --set runtime.results_root=<test-root>`.
+Dùng quy tắc cấu hình baseline tương ứng trong plan gốc `monet_fd.json`. Với baseline học,
+dùng `--qimarl-test` trên checkpoint đã chọn qua validation.
+
+Bảng đọc `eval_sweep.csv` và `meta.json`, thống kê trên các seed train. Cột latency lấy từ benchmark
+batch 1 riêng bằng `measure_inference.py` và ghép theo ID checkpoint. Chọn một profile benchmark chung.
+
+```powershell
+python code/Rl_code/common/make_param_table.py --results '<test-root>' --out-dir '<tables>' --timing-results '<benchmark-root>'
+```
+
+Để đo phần giảm rate do $\chi$ của Hybrid, chạy đánh giá CPU trong thư mục riêng, với
+`--set eval.robust_diagnostics=true --set eval.channel_sampling=cpu --set eval.eval_seed_base=200000`.
+Dùng `--sweeps p_max --set power.p_max_eval_dBm=[30] --n_ep 200 --out <thu-muc-moi>`.
+`chi_rate_loss` là chênh rate trước/sau phép co trên cùng quỹ đạo, kênh và beamformer ứng viên, trung bình
+trên mọi slot. CSV có p10/min toàn bộ và trong nhóm slot bị co. Rate trước co dùng riêng cho chẩn đoán.

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import fields
 
 import torch
 
@@ -46,7 +47,8 @@ def _resolve_device(device) -> torch.device:
 class CovertMAEnv:
     """Xem docstring module."""
 
-    def __init__(self, cfg: dict, n_envs: int | None = None, device=None, seed: int = 0) -> None:
+    def __init__(self, cfg: dict, n_envs: int | None = None, device=None, seed: int = 0, *,
+                 sampling_device: torch.device | str | None = None) -> None:
         self.cfg = cfg
         s, tcfg, pcfg = cfg["system"], cfg["time"], cfg["power"]
         bcfg, rcfg, ccfg = cfg["beamforming"], cfg["repair"], cfg["csi"]
@@ -55,11 +57,12 @@ class CovertMAEnv:
         self.antenna_mode = ecfg.get("antenna_mode", "ma")
         self.device = _resolve_device(device if device is not None else
                                       (cfg.get("runtime") or {}).get("device", "auto"))
+        self.sampling_device = self.device if sampling_device is None else torch.device(sampling_device)
         self.B = int(n_envs if n_envs is not None else ecfg.get("n_envs", 1))
 
         # ---- hệ thống
         self.N, self.K = int(s["N"]), int(s["K"])
-        self.sampler = ChannelSampler(cfg, self.device)
+        self.sampler = ChannelSampler(cfg, self.sampling_device)
         self.L = self.sampler.L
         self.A = float(s["region_A"])
         self.d_min = float(s["d_min"])
@@ -94,7 +97,7 @@ class CovertMAEnv:
         # Ưu tiên hơn mu_a_train_range. Lý do: run 132252 rút U[0,0.35] nên mu_a = 0 gần như không bao giờ
         # xuất hiện đúng, và khoảng Lambda [0,0.05) gộp mu_a≈0 (không cần margin) với mu_a≈0.04 (cần >15 dB).
         vals = ccfg.get("mu_a_train_values")
-        self.mu_a_train_values = (torch.tensor([float(x) for x in vals], dtype=torch.float64, device=self.device)
+        self.mu_a_train_values = (torch.tensor([float(x) for x in vals], dtype=torch.float64, device=self.sampling_device)
                                   if vals else None)
         self.mu_a_scale = float(ccfg.get("mu_a_obs_scale", 0.35))
         # F1 (mu_robust, 2026-11-07): cost CMDP
@@ -105,7 +108,7 @@ class CovertMAEnv:
             raise ValueError(f"cmdp.cost_type={self.cost_type} (relative | indicator)")
         self.warden_err_mode = self.sampler.warden_err_mode
 
-        self.gen = torch.Generator(device=self.device)
+        self.gen = torch.Generator(device=self.sampling_device)
         self.gen.manual_seed(int(seed))
         self.fpa_positions = fpa_grid(self.N, self.A, float(s.get("fpa_spacing", 0.5)), self.device)
 
@@ -113,6 +116,7 @@ class CovertMAEnv:
         self.t = 0
         # đo thời gian phía AP (beamforming + rescaling) khi đánh giá -> inference_time_ms
         self.timing = False
+        self.record_unscaled_rate = False
         self.last_bf_time = 0.0
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
@@ -139,8 +143,13 @@ class CovertMAEnv:
         self.mon: dict | None = None
         if self.monet:
             self._monet_init(mc)
+        self.aod_penalty_weight = float(mc.get("aod_penalty_weight", 1.0))
+        if not math.isfinite(self.aod_penalty_weight) or self.aod_penalty_weight < 0.0:
+            raise ValueError("monet.aod_penalty_weight cần hữu hạn và không âm")
+        if self.aod_penalty_weight != 1.0 and not (self.monet and self.mon_cfg["gamma0_mode"] == "aod"):
+            raise ValueError("monet.aod_penalty_weight cần MONET và gamma0_mode=aod")
         if self.data_jamming:
-            self.data_gen = torch.Generator(device=self.device)
+            self.data_gen = torch.Generator(device=self.sampling_device)
             self.data_gen.manual_seed(int(seed) ^ 0x4A414D)
         self._dims()
 
@@ -198,7 +207,7 @@ class CovertMAEnv:
         (tác giả 2026-12-01: phải jam lúc train thì agent mới học được cách tránh active warden);
         ngược lại dùng monet.P_J_dBm cố định (đánh giá / sweep P_J; null = không jam).
         """
-        mc, B, dev, g = self.mon_cfg, self.B, self.device, self.gen
+        mc, B, dev, g = self.mon_cfg, self.B, self.sampling_device, self.gen
         Ns, Tb, nB, L, L0 = self.N_s, self.T_b, self.n_blocks, self.L, self.sampler.Lw
         f64 = torch.float64
         mask0 = self.geo.path_mask[0]                                         # [L]
@@ -262,7 +271,7 @@ class CovertMAEnv:
         return min(self.t, self.N_s - 1)
 
     def est_model(self, T: torch.Tensor | None = None, oracle: bool = False, *,
-                  normalize_users: bool = False) -> dict:
+                  normalize_users: bool = False, aod_weight: float = 1.0) -> dict:
         """Kênh + mô hình robust tại vị trí T cho slot hiện tại.
 
         oracle=False: những gì AP biết (ước lượng). oracle=True: kênh thật, sai số = 0 (PGA-oracle).
@@ -301,7 +310,7 @@ class CovertMAEnv:
             Sig = error_covariance(F[:, 1:], self.geo.omega[:, 1:], nu)
         g0n = torch.linalg.vector_norm(g[:, 0], dim=-1)
         if self.monet and self.mon_cfg["gamma0_mode"] == "aod" and not oracle:
-            G0 = gamma0_aod(h[:, 0], F[:, 0], g0n, eps_g, Tc, eps_rho)
+            G0 = gamma0_aod(h[:, 0], F[:, 0], g0n, eps_g, Tc, eps_rho, aod_weight=aod_weight)
         else:
             G0 = gamma0(h[:, 0], F[:, 0], eps_g)
         if normalize_users and self.data_jamming and (self.data_jam_feedback or oracle):
@@ -391,7 +400,7 @@ class CovertMAEnv:
         - keep_positions: None -> time.keep_positions. Episode đầu luôn từ lưới FPA
           (tác giả chốt); các episode sau giữ vị trí cuối episode trước.
         """
-        B, dev = self.B, self.device
+        B, dev = self.B, self.sampling_device
         if seed is not None:
             self.gen.manual_seed(int(seed))
             if self.data_jamming:
@@ -421,13 +430,23 @@ class CovertMAEnv:
             # train (p_max_dBm = None): P_J rút đều theo dBm mỗi instance để agent học với mọi mức jam
             self._monet_episode(train=p_max_dBm is None)
 
+        if self.sampling_device != self.device:
+            self.p_max_dBm = self.p_max_dBm.to(self.device)
+            self.p_max = self.p_max.to(self.device)
+            for samples in (self.geo, self.blocks):
+                for field in fields(samples):
+                    value = getattr(samples, field.name)
+                    setattr(samples, field.name, value.to(self.device))
+            if self.mon is not None:
+                self.mon = {key: value.to(self.device) for key, value in self.mon.items()}
+
         keep =self.keep_positions_default if keep_positions is None else keep_positions
         if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
             self.T = self.fpa_positions[None].expand(B, -1, -1).clone()
         self.t = 0
         # CQI ban đầu: SINR ước lượng với MMSE (mu_ref) đã rescale tại T^0 [Đề xuất]
         est = self.est_model(normalize_users=True)
-        a0 = torch.zeros(B, dtype=torch.float64, device=dev)
+        a0 = torch.zeros(B, dtype=torch.float64, device=self.device)
         W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
         W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
         self.W_prev = W
@@ -559,7 +578,7 @@ class CovertMAEnv:
         if self.timing:
             self._sync()
             t_bf0 = time.perf_counter()
-        est = self.est_model(T_new, normalize_users=True)
+        est = self.est_model(T_new, normalize_users=True, aod_weight=self.aod_penalty_weight)
         a_mu_t = torch.zeros(B, dtype=torch.float64, device=dev) if a_mu is None else a_mu.to(torch.float64)
         mu_w = self.mu_mmse(est, a_mu_t)
         mode = bf_mode or self.itf["bf_mode"]
@@ -593,7 +612,8 @@ class CovertMAEnv:
         if self.warden_err_mode == "worst":
             dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
             h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
-        gam = sinr(tr["Hc"], W, noise=self.user_noise(oracle=True))
+        true_noise = self.user_noise(oracle=True)
+        gam = sinr(tr["Hc"], W, noise=true_noise)
         rate = torch.log2(1.0 + gam).sum(-1)
         R_sum = eta * rate
         P_true = leakage_true(W, h0_true)
@@ -630,6 +650,9 @@ class CovertMAEnv:
         if self.monet:
             info["eps_rho"] = est["eps_rho"]
             info["gammaJ"] = self.mon["gammaJ"]
+        if self.record_unscaled_rate:
+            unscaled_sinr = sinr(tr["Hc"], W0, noise=true_noise)
+            info["R_sum_before_chi"] = eta * torch.log2(1.0 + unscaled_sinr).sum(-1)
         if self.data_jamming:
             info["data_noise_est"] = self.user_noise()
             info["data_noise_true"] = self.user_noise(oracle=True)

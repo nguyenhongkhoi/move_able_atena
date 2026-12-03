@@ -35,7 +35,10 @@ class FPAWMMSEPolicy(_ConstPolicy):
 
     def tune(self, cfg: dict, point: dict, device) -> None:
         ev = cfg["eval"]
-        seed_val = int(ev.get("eval_seed_base", 100000)) + int(ev.get("tune_seed_offset", 1_000_000))
+        if "qimarl_split" in ev:
+            seed_val = int(ev["validation_seed_base"])
+        else:
+            seed_val = int(ev.get("eval_seed_base", 100000)) + int(ev.get("tune_seed_offset", 1_000_000))
         n = int(ev.get("n_tune_ep", 50))
         best_a, best_r = 0.0, -float("inf")
         for a in self.grid:

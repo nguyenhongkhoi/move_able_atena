@@ -88,6 +88,53 @@ def test_actor_trial_uses_shared_critic_and_equivalent_frozen_amplitude():
     torch.testing.assert_close(actor.mean_fn(obs), mean, rtol=2e-5, atol=2e-6)
 
 
+@pytest.mark.parametrize("qubits,readout,local_block,width", [
+    (4, "z_zz_all", True, 10),
+    (6, "zz_ring", True, 6),
+    (4, "zz_ring", False, 4),
+])
+def test_qimarl_ablation_frozen_readout(qubits, readout, local_block, width):
+    from networks.amplitude import AmplitudeFeatures
+
+    features = AmplitudeFeatures(172, qubits, 2, readout=readout, local_block=local_block)
+    assert features.out_dim == width
+    assert ("local_angles" in features.state_dict()) == local_block
+    obs = torch.randn(3, 172)
+    expected = features(obs)
+    expected.sum().backward()
+    assert torch.isfinite(features.strong_angles.grad).all()
+    torch.testing.assert_close(features.freeze()(obs), expected.detach(), rtol=2e-5, atol=2e-6)
+
+
+def test_qimarl_matched_actor_preserves_critics():
+    from networks.factory import build_actor, build_critic, n_params
+
+    cfg_h = load_config(CFG.with_name("qppo_amplitude_mlp.yaml"))["network"]
+    cfg_m = load_config(CFG.with_name("ppo_mlp_matched_amp.yaml"))["network"]
+    assert n_params(build_actor(172, 19, cfg_h)) == 2921
+    assert n_params(build_actor(172, 19, cfg_m)) == 2936
+    assert n_params(build_critic(172, cfg_h)) == n_params(build_critic(172, cfg_m)) == 11251
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("corr", [1.0, 0.8])
+def test_qimarl_cpu_sampling_matches_cuda_channels(corr):
+    from dataclasses import fields
+
+    cfg = _cfg("monet_fd", monet__data_fading_corr=corr)
+    envs = [CovertMAEnv(cfg, n_envs=3, device=device, sampling_device="cpu") for device in ("cpu", "cuda:0")]
+    for env in envs:
+        env.skip_obs_features = True
+        env.reset(seed=200007, p_max_dBm=30.0)
+    cpu, gpu = envs
+    for a, b in ((cpu.geo, gpu.geo), (cpu.blocks, gpu.blocks)):
+        for field in fields(a):
+            torch.testing.assert_close(getattr(a, field.name), getattr(b, field.name).cpu(), rtol=0, atol=0)
+    for name in cpu.mon:
+        torch.testing.assert_close(cpu.mon[name], gpu.mon[name].cpu(), rtol=0, atol=0)
+    torch.testing.assert_close(cpu.truth()["Hc"], gpu.truth()["Hc"].cpu(), rtol=1e-12, atol=1e-12)
+
+
 @pytest.mark.parametrize("name", ["qppo_amplitude_mlp", "ppo_fourier_mlp"])
 def test_actor_trial_full_duplex_config_and_checkpoint(name, tmp_path):
     import argparse

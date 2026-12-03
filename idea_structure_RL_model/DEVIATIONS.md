@@ -104,3 +104,16 @@ Khi dùng kênh thật, hệ số co beamformer được tính trực tiếp t�
 ### Q6. Đích PGA với CSI ước lượng và sai số AoD bằng 0
 
 Tính các chuẩn Euclid và Frobenius trong cận AoD bằng `vector_norm` để gradient tại chuẩn bằng 0 hữu hạn. Giá trị cận, hạng bất định gain và cấu hình QPPO giữ nguyên. Test `test_estimated_pga_moves_with_zero_aod_error` kiểm tra đích PGA có dịch chuyển khi sai số AoD bằng 0 nhưng gain vẫn bất định.
+
+### Q7. Chốt Proposed Hybrid biên độ
+
+Proposed là `qppo_amplitude_mlp` tại tag `monet-hybrid-fd-v1` (`f4fc775`), dùng `monet_fd`: Willie jam pilot và mọi slot dữ liệu. Actor mã hóa biên độ thực, mạch 4 qubit, hai lớp strongly entangling và đọc bốn ZZ vòng. Hai critic MLP `[50,50]`, PGA–WMMSE và phép co $\chi$ phục vụ chính sách tại AP.
+
+- Ablation học trọng số AoD `532d724` dừng sau một seed. Validation chọn vòng 0 (5,5995 so với 5,5846 ở vòng 15 và 5,5526 ở vòng 20). Vòng 20 tăng 0,0373 bit/s/Hz trên bộ 510000, với độ lệch chuẩn $\log_{10}w_\rho=0{,}0018$. [CSV] `20261203_175508_qppo_amplitude_learned_aod_ma_monet_fd_N6_seed0`
+
+### Q8. Readout và đối chứng tham số kiểu QIMARL
+
+- Linear readout của Proposed nhận bốn giá trị ZZ vòng, nên vector trung bình Gaussian trước tanh nằm trong không gian affine hạng tối đa 4. Đích PGA và phép chiếu khả thi vẫn phụ thuộc trạng thái. Các ablation thử 10 đầu đo (4 Z và 6 ZZ), 6 qubit với ZZ vòng, và bỏ khối cục bộ. Suy luận dạng toàn phương thực hỗ trợ cả ba biến thể.
+- Ba actor cùng môi trường, thuật toán PPO, hai critic `[50,50]` và solver PGA–WMMSE. Ở $N=6$, số tham số actor lần lượt là 2.921 (Hybrid), 2.936 (MLP `[14,14]` ghép tham số) và 114.982 (MLP `[256,256]`). Mỗi critic có 11.251 tham số, gồm cả estimator chi phí riêng.
+- Bảng dùng trung bình qua seed, CI Student t 95% và p-value Welch so với Hybrid. Validation 200000 chọn checkpoint. Test 760000 dùng tensor mẫu sinh trên CPU, cùng kích thước batch và cùng tập điều kiện cho các phương pháp. Lưu riêng số đo batch 1; chỉ gộp khi cùng profile và thiết bị.
+- Mức tham chiếu khi quyết định mở rộng ablation ở một seed là 0,3 bit/s/Hz trên validation. Số liệu test dành cho các cấu hình đã chốt, gồm đối chứng ghép tham số và MLP lớn.

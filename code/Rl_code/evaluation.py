@@ -57,8 +57,14 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     point = {"p_max_dBm": float(p_max_dBm), "mu_a": float(mu_a)}
     if do_tune and hasattr(policy, "tune"):
         policy.tune(cfg, point, device)
-    env = CovertMAEnv(cfg, n_envs=B, device=device, seed=0)
+    sampling = ev.get("channel_sampling", "native")
+    if sampling not in ("native", "cpu"):
+        raise ValueError("eval.channel_sampling phải là native hoặc cpu")
+    env = CovertMAEnv(cfg, n_envs=B, device=device, seed=0,
+                      sampling_device="cpu" if sampling == "cpu" else None)
     env.timing = timing
+    robust_diagnostics = bool(ev.get("robust_diagnostics", False))
+    env.record_unscaled_rate = robust_diagnostics
     # baseline không đọc obs (PGA, BSUM, FPA-WMMSE): không tính gradient/đích PGA trong state
     # -> không làm chậm và không cộng oan vào inference_time_ms (v4)
     env.skip_obs_features = not getattr(policy, "needs_obs", True)
@@ -75,9 +81,10 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             t_start = time.perf_counter()
             pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
             ep_R, ep_Rraw = [], []
+            chi_samples = []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
                     ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n",
-                     "inr_true", "inr_est")}
+                     "inr_true", "inr_est", "chi_rate_loss")}
             dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
         active = min(B, n_episodes - j * B)
         s = slice(0, active)
@@ -108,6 +115,9 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             sums["viol"] += info["viol"][s].double().sum()
             sums["cost"] += c[s].double().sum()
             sums["chi"] += info["chi"][s].sum()
+            if robust_diagnostics:
+                chi_samples.append(info["chi"][s])
+                sums["chi_rate_loss"] += (info["R_sum_before_chi"][s] - info["R_sum"][s]).sum()
             sums["margin"] += info["margin_dB"][s].sum()
             sums["eta"] += info["eta_mov"][s].sum()
             sums["rep"] += info["rep_frac"][s].sum()
@@ -140,12 +150,22 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "chi_mean": (sums["chi"] / n).item(), "margin_dB": (sums["margin"] / n).item(),
         "eta_mov_mean": (sums["eta"] / n).item(), "rep_frac": (sums["rep"] / n).item(),
         "mu_w_log10_rel": (sums["muw"] / n).item(),
+        "policy_time_ms": 1000.0 * pol_time / max(1, n_inst_steps),
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
+    if robust_diagnostics:
+        chi = torch.cat(chi_samples)
+        contracted = chi[chi < 1.0 - 1e-9]
+        out.update(chi_rate_loss=(sums["chi_rate_loss"] / n).item(),
+                   chi_active_frac=contracted.numel() / chi.numel(),
+                   chi_p10=chi.quantile(0.1).item(), chi_min=chi.min().item())
+        out.update(chi_active_mean=contracted.mean().item() if contracted.numel() else None,
+                   chi_active_p10=contracted.quantile(0.1).item() if contracted.numel() else None,
+                   chi_active_min=contracted.min().item() if contracted.numel() else None)
     return out
 
 
@@ -189,6 +209,12 @@ def _points(cfg: dict) -> tuple[list[dict], tuple[float, float]]:
         elif s == "mu_a":
             for mu in sw.get("mu_a_values", [0.0]):
                 pts.append({"sweep": "mu_a", "x": float(mu), "p_max_dBm": eval_p, "mu_a": float(mu)})
+        elif s == "qimarl_conditions":
+            from common.qimarl_protocol import CONDITIONS
+            for case, overrides in CONDITIONS.items():
+                if cfg["system"]["N"] == 8 and case != "nominal":
+                    continue
+                pts.append({"sweep": s, "x": case, "p_max_dBm": eval_p, "mu_a": mu0, "set": overrides})
         elif s in MONET_SWEEPS:
             # MONET: H1/H2 eps_a, H5 P_J — mỗi điểm đặt một khóa cấu hình
             key, values_key = MONET_SWEEPS[s]
@@ -222,6 +248,10 @@ def run_info(cfg: dict, run: RunDir) -> dict:
                     benchmark_profile=cfg["runtime"].get("benchmark_profile", ""),
                     benchmark_source_run_id=cfg["runtime"].get("benchmark_source_run_id", ""),
                     benchmark_batch=cfg["eval"]["eval_batch"])
+    ev = cfg["eval"]
+    if "qimarl_split" in ev:
+        info.update(qimarl_split=ev["qimarl_split"], eval_seed_base=ev["eval_seed_base"],
+                    channel_sampling=ev["channel_sampling"], eval_batch=ev["eval_batch"])
     return info
 
 
@@ -249,7 +279,7 @@ def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
     rows = []
     for p in pts:
         m = res[_point_key(p)]
-        rows.append({**info, "sweep": p["sweep"], "x": p["x"], "p_max_dBm": p["p_max_dBm"],
+        rows.append({**info, **(extra or {}), "sweep": p["sweep"], "x": p["x"], "p_max_dBm": p["p_max_dBm"],
                      "mu_a_eval": p["mu_a"], **m})
     write_csv(run.path / "eval_sweep.csv", rows)
     sm = res[skey]
@@ -272,6 +302,11 @@ def run_nonlearning_cli(policy_factory: Callable[[dict, torch.device], object],
     parser = add_common_args(argparse.ArgumentParser(description=description))
     args = parser.parse_args(argv)
     cfg = config_from_args(args)
+    if cfg["eval"].get("qimarl_split") == "test":
+        from common.qimarl_protocol import configure_test
+        if args.resume or args.smoke_test:
+            parser.error("Test QIMARL chính thức cần một lượt đánh giá riêng")
+        configure_test(cfg)
     device = resolve_device(cfg["runtime"].get("device", "auto"))
     set_global_seed(int(cfg.get("seed", 0)))
     run = RunDir(cfg, str(device))

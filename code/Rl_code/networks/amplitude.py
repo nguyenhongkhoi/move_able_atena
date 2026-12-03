@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from itertools import combinations
 
 import torch
 import torch.nn as nn
@@ -34,7 +35,8 @@ class FrozenAmplitudeFeatures(nn.Module):
 class AmplitudeFeatures(nn.Module):
     """Mạch biên độ thực kiểu QIMARL, với gradient qua PyTorch."""
 
-    def __init__(self, obs_dim: int, n_qubits: int, n_layers: int) -> None:
+    def __init__(self, obs_dim: int, n_qubits: int, n_layers: int, *,
+                 readout: str = "zz_ring", local_block: bool = True) -> None:
         super().__init__()
         if n_qubits < 2 or n_layers < 1:
             raise ValueError("amplitude: n_qubits >= 2 và n_layers >= 1")
@@ -42,19 +44,27 @@ class AmplitudeFeatures(nn.Module):
         self.n_layers = n_layers
         self.dimension = 2 ** n_qubits
         self.pairs = _ring_pairs(n_qubits)
-        self.out_dim = len(self.pairs)
         self.enc = nn.Linear(obs_dim, self.dimension)
         nn.init.zeros_(self.enc.bias)
-        self.local_angles = nn.Parameter(0.01 * torch.randn(15))
+        local_init = 0.01 * torch.randn(15)
+        self.local_angles = nn.Parameter(local_init) if local_block else None
         self.strong_angles = nn.Parameter(0.01 * torch.randn(n_layers, n_qubits, 3))
 
         bits = _bits(n_qubits)
         signs = 1.0 - 2.0 * bits
-        zz = torch.stack([signs[:, first] * signs[:, second] for first, second in self.pairs], dim=1)
+        if readout == "zz_ring":
+            measurements = [signs[:, first] * signs[:, second] for first, second in self.pairs]
+        elif readout == "z_zz_all":
+            measurements = list(signs.unbind(dim=1))
+            measurements.extend(signs[:, first] * signs[:, second]
+                                for first, second in combinations(range(n_qubits), 2))
+        else:
+            raise ValueError(f"amplitude.readout={readout!r}; chọn zz_ring hoặc z_zz_all")
+        self.out_dim = len(measurements)
         indices = torch.arange(self.dimension)
         shifts = torch.arange(n_qubits - 1, -1, -1)
         cnot = indices ^ (bits.T[:, None, :] << shifts[None, :, None])
-        self.register_buffer("zz", zz, persistent=False)
+        self.register_buffer("measurements", torch.stack(measurements, dim=1), persistent=False)
         self.register_buffer("cnot", cnot, persistent=False)
 
     @staticmethod
@@ -69,23 +79,24 @@ class AmplitudeFeatures(nn.Module):
         return rotated.transpose(-2, -1).reshape(rows.shape)
 
     def unitary(self) -> torch.Tensor:
-        rows = torch.eye(self.dimension, dtype=torch.complex64, device=self.local_angles.device)
-        # Eq. (46): bốn cổng U3, hai CNOT và ba góc xoay trung gian.
-        angles = self.local_angles
-        local = self._rotation(angles[:12].reshape(4, 3).flip(-1))
-        ry_first = VQCircuit._ry(angles[12])
-        rz_middle = VQCircuit._rz(angles[13])
-        ry_last = VQCircuit._ry(angles[14])
-        for first, second in self.pairs:
-            rows = self._rotate(rows, local[3], second)
-            rows = self._rotate(rows, local[2], first)
-            rows = self._rotate(rows, ry_last, first)
-            rows = rows.index_select(1, self.cnot[second, first])
-            rows = self._rotate(rows, rz_middle, second)
-            rows = self._rotate(rows, ry_first, first)
-            rows = rows.index_select(1, self.cnot[first, second])
-            rows = self._rotate(rows, local[1], second)
-            rows = self._rotate(rows, local[0], first)
+        rows = torch.eye(self.dimension, dtype=torch.complex64, device=self.strong_angles.device)
+        if self.local_angles is not None:
+            # Eq. (46): bốn cổng U3, hai CNOT và ba góc xoay trung gian.
+            angles = self.local_angles
+            local = self._rotation(angles[:12].reshape(4, 3).flip(-1))
+            ry_first = VQCircuit._ry(angles[12])
+            rz_middle = VQCircuit._rz(angles[13])
+            ry_last = VQCircuit._ry(angles[14])
+            for first, second in self.pairs:
+                rows = self._rotate(rows, local[3], second)
+                rows = self._rotate(rows, local[2], first)
+                rows = self._rotate(rows, ry_last, first)
+                rows = rows.index_select(1, self.cnot[second, first])
+                rows = self._rotate(rows, rz_middle, second)
+                rows = self._rotate(rows, ry_first, first)
+                rows = rows.index_select(1, self.cnot[first, second])
+                rows = self._rotate(rows, local[1], second)
+                rows = self._rotate(rows, local[0], first)
 
         rotations = self._rotation(self.strong_angles)
         for layer in range(self.n_layers):
@@ -102,10 +113,10 @@ class AmplitudeFeatures(nn.Module):
         amplitudes = _encode(self.enc, obs)
         state = amplitudes.to(unitary.dtype) @ unitary.transpose(-2, -1)
         probabilities = state.real.square() + state.imag.square()
-        return probabilities @ self.zz
+        return probabilities @ self.measurements
 
     @torch.no_grad()
     def freeze(self) -> FrozenAmplitudeFeatures:
         unitary = self.unitary()
-        observables = unitary.mH @ (self.zz.T.unsqueeze(-1) * unitary)
+        observables = unitary.mH @ (self.measurements.T.unsqueeze(-1) * unitary)
         return FrozenAmplitudeFeatures(self.enc, observables.real.contiguous())

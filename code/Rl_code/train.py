@@ -70,6 +70,8 @@ def main(argv: list[str] | None = None) -> dict:
                                                      formatter_class=argparse.RawDescriptionHelpFormatter))
     args = parser.parse_args(argv)
     cfg = config_from_args(args)
+    if cfg["eval"].get("qimarl_split") == "test":
+        parser.error("Train QIMARL chỉ dùng validation; chạy evaluate.py --qimarl-test sau khi chốt")
     runtime = cfg["runtime"]
     device = resolve_device(runtime.get("device", "auto"))
     reserve_mib = runtime.get("cuda_reserve_mib")

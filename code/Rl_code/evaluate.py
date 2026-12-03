@@ -46,6 +46,8 @@ def main() -> None:
     ap.add_argument("--model", default=None, help="best_model.pt (mặc định) | best_model_unconstrained.pt | last.pt")
     ap.add_argument("--sweeps", default=None, help="vd p_max,N,L,mu_a (mặc định: theo config của run)")
     ap.add_argument("--n_ep", type=int, default=None)
+    ap.add_argument("--qimarl-test", action="store_true",
+                    help="Bộ test độc lập MONET QIMARL; cần --out mới và best_model.pt từ validation")
     ap.add_argument("--device", default=None)
     ap.add_argument("--set", dest="overrides", action="append", default=[],
                     help="ghi đè config đã lưu, vd đánh giá run v3 bằng code v4: "
@@ -58,6 +60,19 @@ def main() -> None:
     run_dir = resolve_path(args.run)
     saved_cfg = load_config(run_dir / "config.yaml")
     cfg = apply_overrides(saved_cfg, args.overrides)
+    if args.qimarl_test:
+        from common.qimarl_protocol import configure_test
+        if not args.out or args.sweeps or args.n_ep or args.model not in (None, "best_model.pt"):
+            ap.error("--qimarl-test dùng --out mới, checkpoint best_model.pt và lưới test cố định")
+        if get_by_dotted(saved_cfg, "runtime.is_smoke_test", False):
+            ap.error("Checkpoint smoke chỉ dùng để kiểm tra pipeline")
+        if not (run_dir / "best_model.pt").is_file():
+            ap.error("Thiếu best_model.pt được chọn qua validation")
+        args.model = "best_model.pt"
+        configure_test(cfg)
+        set_by_dotted(cfg, "runtime.results_root", str(resolve_path(args.out).parent))
+    elif cfg["eval"].get("qimarl_split") == "test":
+        ap.error("Dùng --qimarl-test để đánh giá bộ test QIMARL")
     if args.sweeps:
         set_by_dotted(cfg, "eval.final_sweeps", [s.strip() for s in args.sweeps.split(",") if s.strip()])
     if "jam_corr" in cfg["eval"]["final_sweeps"] and not args.out:
@@ -73,7 +88,7 @@ def main() -> None:
         out_dir = resolve_path(args.out)
         if out_dir.resolve() == run_dir.resolve() or (out_dir / "summary.csv").exists():
             raise FileExistsError(f"{out_dir} đã có summary.csv — chọn --out khác")
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=not args.qimarl_test)
         if (run_dir / "meta.json").exists():
             shutil.copy2(run_dir / "meta.json", out_dir / "meta.json")
     if args.device:
@@ -92,7 +107,8 @@ def main() -> None:
     run = RunDir(cfg, str(device), resume_dir=out_dir)
     safe_print(f"Đánh giá lại {run_dir.name} với {model}, sweeps={cfg['eval']['final_sweeps']} -> {out_dir}")
     prev = run.meta.get("train_time_s", 0.0) or 0.0
-    final_evaluation(cfg, policy, run, device, train_time_s=float(prev), extra={"model_used": model})
+    final_evaluation(cfg, policy, run, device, train_time_s=float(prev),
+                     extra={"model_used": model, "source_run_id": run_dir.name})
 
 
 if __name__ == "__main__":

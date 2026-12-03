@@ -1,0 +1,6 @@
+_base_: qppo_amplitude_mlp.yaml
+
+algo: ppo_mlp_matched_amp
+
+network:
+  type: mlp_matched_amp
