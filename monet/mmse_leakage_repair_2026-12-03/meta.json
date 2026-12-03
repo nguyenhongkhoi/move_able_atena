@@ -1,0 +1,20 @@
+{
+  "seed": 0,
+  "algo": "gs_full_beamforming_leakage_repair",
+  "algo_tag": "gs_full_beamforming_leakage_repair_ma",
+  "start_time": "2026-12-03T23:27:38",
+  "end_time": "2026-12-03T23:35:59",
+  "python": "3.12.3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda:0",
+  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "git_commit": "3b832242c029db8983d289c7a75dbf3a9171b28a",
+  "smoke_test": false,
+  "source_run_id": "20261203_224704_neural_mmse_beamforming_pilot_fpa_monet_fd_N6_seed0",
+  "checkpoint_update": 24000,
+  "checkpoint_sha256": "5c3512ba777767cc59cc5062a3e68719ea927998ee57a767a46d04f0bc76379d",
+  "repair_updates": 8000,
+  "meets_pilot_threshold": true
+}
