@@ -70,10 +70,12 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     # số đo -> loại thời gian khởi động CUDA/cvxpy khỏi inference_time_ms. Chỉ dùng cho lần đo thời gian
     # (measure_inference.py); rate của lần đo đó không dùng cho bảng.
     n_warm = int(ev.get("timing_warmup_ep", 0)) if timing else 0
+    record_slots = timing and B == 1
     for j in range(-n_warm, n_seq):
         if j == -n_warm or j == 0:                               # (khởi tạo lại) mọi bộ cộng dồn
             t_start = time.perf_counter()
             pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
+            actor_slots, ap_slots = [], []
             ep_R, ep_Rraw = [], []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
                     ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n",
@@ -94,13 +96,18 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
                 ctrl = policy.act(env, obs)
             if timing:
                 _sync(device)
-            pol_time += time.perf_counter() - t0
+            actor_time = time.perf_counter() - t0
+            pol_time += actor_time
             with torch.no_grad():
                 if isinstance(ctrl, dict):
                     obs, r, c, done, info = env.step_controls(**ctrl)
                 else:
                     obs, r, c, done, info = env.step(ctrl)
-            bf_time += env.last_bf_time if timing else 0.0
+            solver_time = env.last_bf_time if timing else 0.0
+            bf_time += solver_time
+            if record_slots:
+                actor_slots.append(actor_time)
+                ap_slots.append(actor_time + solver_time)
             n_inst_steps += B
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
@@ -140,9 +147,14 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "chi_mean": (sums["chi"] / n).item(), "margin_dB": (sums["margin"] / n).item(),
         "eta_mov_mean": (sums["eta"] / n).item(), "rep_frac": (sums["rep"] / n).item(),
         "mu_w_log10_rel": (sums["muw"] / n).item(),
+        "policy_time_ms": 1000.0 * pol_time / max(1, n_inst_steps),
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
+    if actor_slots:
+        p95_index = math.ceil(0.95 * len(actor_slots)) - 1
+        out["policy_time_p95_ms"] = 1000.0 * sorted(actor_slots)[p95_index]
+        out["inference_time_p95_ms"] = 1000.0 * sorted(ap_slots)[p95_index]
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
