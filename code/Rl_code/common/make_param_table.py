@@ -23,6 +23,10 @@ MODELS = {
     "qppo_amplitude_mlp": "Hybrid",
     "lagppo": "MLP 256",
     "ppo_mlp_matched_amp": "MLP ghép tham số",
+    "qppo_amplitude_all": "Hybrid 4 qubit, Z và mọi ZZ",
+    "qppo_amplitude_6q": "Hybrid 6 qubit, ZZ vòng",
+    "qppo_amplitude_6q_all": "Hybrid 6 qubit, Z và mọi ZZ",
+    "qppo_amplitude_no_local": "Hybrid bỏ khối cục bộ",
 }
 CASE_LABELS = {
     "nominal": "Chuẩn",

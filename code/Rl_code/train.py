@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> dict:
     ni = agent.net_info   # MONET B2: số tham số actor / critic
     safe_print(f"   net={ni['net_type']} actor_params={ni['actor_params']} critic_params={ni['critic_params']}"
                f" x{ni['n_critics']}")
-    run.meta.update(ni)
+    run.meta.update(ni, obs_dim=env.obs_dim, act_dim=env.act_dim, margin_head=agent.raw_idx is not None)
     run.save_meta()
 
     timer = Timer().start()
