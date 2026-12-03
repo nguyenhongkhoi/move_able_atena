@@ -1,0 +1,16 @@
+_base_: monet_mmse_trajectory_pilot.yaml
+algo: gs_full_beamforming_leakage_repair
+trainer: direct_sum_rate
+repair_pilot:
+  alpha_values: [0.25, 0.5, 0.75]
+  projection_ridge: 0.001
+  leakage_penalty: 0.3
+  train_batch: 512
+  layout_walk_steps: 24
+  slots_per_layout: 16
+  lr: 0.0001
+  max_updates: 8000
+  train_minutes: 12
+  log_every: 100
+runtime:
+  results_root: results_monet_beamforming_leakage_repair

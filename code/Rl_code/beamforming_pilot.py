@@ -19,6 +19,7 @@ from common.seed import resolve_device, set_global_seed
 from envs import CovertMAEnv
 from envs.beamforming import mmse_precoder, scale_to_power, sinr
 from envs.positions import move_and_repair
+from envs.robust_aod import g0_stack
 from evaluation import evaluate_point
 
 sys.path.append(str(BASELINE_DIR))
@@ -36,6 +37,8 @@ class NeuralBeamformer(nn.Module):
         self.n_users = n_users
         self.n_links = n_users + 1
         self.mmse_anchor = mmse_anchor
+        self.residual_scale = 1.0
+        self.projection_ridge = 0.0
         inputs = 2 * self.n_links * n_antennas + 2 * self.n_links ** 2 + self.n_links
         inputs += 2 * n_antennas + 4
         outputs = 2 * n_users * (self.n_links + n_antennas)
@@ -69,7 +72,16 @@ class NeuralBeamformer(nn.Module):
         mix, residual = params.split((self.n_links, self.n_antennas), dim=1)
         correction = directions.transpose(1, 2) @ mix + residual
         if self.mmse_anchor:
-            return scale_to_power(anchor + env.p_max.sqrt()[:, None, None] * correction, env.p_max)
+            if self.projection_ridge > 0.0:
+                rows = g0_stack(est["F0"], est["Tc"], env.sampler.Lw)
+                rows = rows / torch.linalg.vector_norm(rows, dim=-1, keepdim=True).clamp_min(1e-12)
+                adjoint = rows.conj().transpose(-1, -2)
+                gram = rows @ adjoint
+                eye = torch.eye(gram.shape[-1], dtype=gram.dtype, device=gram.device)
+                correction = correction - adjoint @ torch.linalg.solve(
+                    gram + self.projection_ridge * eye, rows @ correction)
+            scale = self.residual_scale * env.p_max.sqrt()[:, None, None]
+            return scale_to_power(anchor + scale * correction, env.p_max)
         # Channel directions initialize a usable search point. The full complex residual spans C^N.
         initial = directions[:, :self.n_users].transpose(1, 2)
         beam = initial + correction
@@ -87,6 +99,19 @@ class MMSEPolicy:
 
     def act(self, _env, _obs) -> dict:
         return {"bf_mode": "mmse", "rescale": True}
+
+
+def update_beamformer(model, opt, env, est, channels, noise, penalty: float = 0.0):
+    raw = model(env, est)
+    constrained, chi = env.chi_rescale(raw, est, torch.full_like(env.p_max, env.p_th))
+    rate = torch.log2(1.0 + sinr(channels, constrained, noise)).sum(-1).mean()
+    # -2 log(chi) equals the positive log ratio of the pre-covert leakage bound to p_th.
+    loss = -rate - 2.0 * penalty * chi.log().mean()
+    opt.zero_grad(set_to_none=True)
+    loss.backward()
+    nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
+    opt.step()
+    return rate.detach(), chi.detach().mean()
 
 
 def fit(cfg: dict, model: NeuralBeamformer, device: torch.device, run: RunDir) -> tuple[int, int]:
@@ -140,14 +165,8 @@ def fit(cfg: dict, model: NeuralBeamformer, device: torch.device, run: RunDir) -
             est = env.est_model(normalize_users=True)
             channels = env.truth()["Hc"]
             noise = env.user_noise(oracle=True)
-        raw = model(env, est)
-        constrained, _ = env.chi_rescale(raw, est, torch.full_like(env.p_max, env.p_th))
-        rate = torch.log2(1.0 + sinr(channels, constrained, noise)).sum(-1).mean()
-        opt.zero_grad(set_to_none=True)
-        (-rate).backward()
-        nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
-        opt.step()
-        rate_total += rate.detach().item()
+        rate, _ = update_beamformer(model, opt, env, est, channels, noise)
+        rate_total += rate.item()
         count += 1
         elapsed = time.perf_counter() - start
         done = update == max_updates or elapsed >= seconds
