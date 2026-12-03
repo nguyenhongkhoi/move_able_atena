@@ -1,0 +1,26 @@
+{
+  "name": "monet_qimarl_hybrid_budget",
+  "experiment": "monet_fd",
+  "results_root": "results_monet_hybrid_budget_validation",
+  "seeds": [0],
+  "grid": {"system.N": [6]},
+  "common_set": {
+    "system.K": 3,
+    "env.obs_grad": true,
+    "env.obs_target": true,
+    "ppo.init_checkpoint": null,
+    "eval.qimarl_split": "validation",
+    "eval.channel_sampling": "cpu",
+    "eval.validation_seed_base": 200000,
+    "eval.eval_seed_base": 200000,
+    "eval.eval_batch": 50,
+    "eval.n_eval_ep_during_train": 32,
+    "eval.n_eval_ep_final": 200,
+    "eval.final_sweeps": ["p_max"],
+    "power.p_max_eval_dBm": [30],
+    "power.summary_p_max_dBm": 30,
+    "monet.P_J_dBm": 20
+  },
+  "algos": ["qppo_amplitude_pga3_w8", "qppo_amplitude_pga1_w3"],
+  "machines": {"s5060": 1}
+}
