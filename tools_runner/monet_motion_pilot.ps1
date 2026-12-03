@@ -5,14 +5,16 @@ param(
     [switch]$Probe,
     [switch]$Rollout,
     [switch]$Imitation,
-    [ValidateSet('curriculum','counterfactual')][string]$MotionPpo
+    [ValidateSet('curriculum','counterfactual')][string]$MotionPpo,
+    [ValidateSet('rank_frozen','rank_joint','hold_adapt','estimated_menu')][string]$MotionRank
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $logs = (New-Item -ItemType Directory -Path 'logs' -Force).FullName
-$statusName = if ($MotionPpo) { "status_$MotionPpo.log" } else { 'status.log' }
+$modeName = if ($MotionRank) { $MotionRank } else { $MotionPpo }
+$statusName = if ($modeName) { "status_$modeName.log" } else { 'status.log' }
 $status = Join-Path $logs $statusName
 
 function Write-Status([string]$Message) {
@@ -49,6 +51,12 @@ try {
     $threads = if ($Rollout) { [Environment]::ProcessorCount } elseif ($Guidance -or $Probe) { 25 } else { 16 }
     $mask = (1L -shl $threads) - 1L
     if ($MotionPpo -eq 'counterfactual') { $mask = 4294901760L }
+    if ($MotionRank) {
+        $rankModes = @('rank_frozen','rank_joint','hold_adapt','estimated_menu')
+        $index = [Array]::IndexOf($rankModes, $MotionRank)
+        $threads = 8
+        $mask = 255L -shl (8 * $index)
+    }
     $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
     $env:OMP_NUM_THREADS = "$threads"
@@ -56,10 +64,21 @@ try {
     $env:OPENBLAS_NUM_THREADS = "$threads"
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
-    $tempName = if ($MotionPpo) { ".tmp_$MotionPpo" } else { '.tmp' }
+    $tempName = if ($modeName) { ".tmp_$modeName" } else { '.tmp' }
     $env:TEMP = (New-Item -ItemType Directory -Path $tempName -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    if ($MotionRank) {
+        $rankArgs = @('-u','code/Rl_code/study_motion_ranked_joint.py','--variant',$MotionRank,
+                      '--experiment','monet_fd','--device','cuda:0','--seed','0',
+                      '--set',"env.frozen_beamformer_checkpoint=$Checkpoint",'--set','power.p_max_train_dBm=[30,30]',
+                      '--set','power.p_max_eval_dBm=[30]','--set','monet.P_J_dBm=20','--set','monet.P_J_train_dBm=null')
+        $fullRoot = "results_monet_motion_ranked_joint/$MotionRank"
+        Invoke-Stage "smoke_$MotionRank" ($rankArgs + @('--smoke_test','--set',"runtime.results_root=results_smoke/$MotionRank"))
+        Invoke-Stage "full_$MotionRank" ($rankArgs + @('--set',"runtime.results_root=$fullRoot"))
+        Write-Status 'ALL_DONE'
+        exit 0
+    }
     if ($MotionPpo) {
         $ppoArgs = @('-u','code/Rl_code/train.py','--config','code/Rl_code/configs/monet_ppo_motion_credit.yaml',
                      '--experiment','monet_fd','--device','cuda:0','--seed','0',

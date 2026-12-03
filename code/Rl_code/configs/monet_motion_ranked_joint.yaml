@@ -1,0 +1,17 @@
+_base_: monet_ppo_motion_credit.yaml
+algo: motion_ranked_joint
+trainer: none
+motion_rank:
+  train_batch: 64
+  rounds: 6
+  frozen_rounds: 2
+  beam_update_every: 5
+  beam_lr: 0.00005
+  beam_leakage_penalty: 0.05
+  future_weight: 0.5
+  rank_lr: 0.0003
+  rank_width: 128
+  random_drive: 0.10
+  best_candidate_drive: 0.40
+runtime:
+  results_root: results_monet_motion_ranked_joint
