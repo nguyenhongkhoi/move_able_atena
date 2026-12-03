@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import sys
 import time
 from collections import deque
@@ -23,7 +24,7 @@ from tqdm import tqdm  # noqa: E402
 
 from agents import LagPPO, compute_gae  # noqa: E402
 from common.best_tracker import BestTracker  # noqa: E402
-from common.config_manager import add_common_args, config_from_args  # noqa: E402
+from common.config_manager import add_common_args, config_from_args, save_yaml  # noqa: E402
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.logger import CSVLogger  # noqa: E402
 from common.run_manager import RunDir, algo_tag  # noqa: E402
@@ -43,8 +44,8 @@ def train_eval_points(cfg: dict) -> list[tuple[float, float]]:
     return [(p, m) for p in ps for m in mus]
 
 
-def evaluate_during_train(cfg, agent, device) -> dict:
-    pol = NetPolicy(agent.inference_action())
+def evaluate_during_train(cfg, agent, device, policy=None) -> dict:
+    pol = NetPolicy(agent.inference_action()) if policy is None else policy
     n = int(cfg["eval"].get("n_eval_ep_during_train", 32))
     val_seed = cfg["eval"].get("validation_seed_base")
     # evaluate_point dùng eval.channel_sampling của cùng config khi tạo môi trường validation.
@@ -73,6 +74,22 @@ def main(argv: list[str] | None = None) -> dict:
     cfg = config_from_args(args)
     if cfg["eval"].get("qimarl_split") == "test":
         parser.error("Train QIMARL chỉ dùng validation; chạy evaluate.py --qimarl-test sau khi chốt")
+    p = cfg["ppo"]
+    motion_scales = tuple(map(float, p.get("motion_step_scales", ())))
+    delta_weight = float(p.get("motion_counterfactual_weight", 0.0))
+    covert_motion = bool(p.get("optimize_covert_motion", False))
+    if motion_scales or delta_weight:
+        interface = cfg["env"].get("interface_overrides", {})
+        if (interface.get("pos_action") != "displacement_full" or interface.get("bf_mode") != "learned"
+                or interface.get("use_mu_action") or interface.get("use_margin") or cfg["env"].get("obs_grad")
+                or cfg["env"].get("obs_target") or cfg["eval"].get("qimarl_split") != "validation"):
+            parser.error("Motion pilots require direct position actions and a frozen beamformer on validation")
+        if not 0.0 <= delta_weight <= 1.0 or (delta_weight and not p.get("adv_norm", True)):
+            parser.error("Counterfactual motion requires normalized advantages and a weight in [0, 1]")
+    if motion_scales:
+        if any(not 0.0 < scale <= 1.0 for scale in motion_scales) or sorted(set(motion_scales)) != list(motion_scales):
+            parser.error("Motion step scales must be strictly increasing within (0, 1]")
+        cfg["env"]["motion_step_scale"] = motion_scales[0]
     runtime = cfg["runtime"]
     device = resolve_device(runtime.get("device", "auto"))
     reserve_mib = runtime.get("cuda_reserve_mib")
@@ -118,7 +135,6 @@ def main(argv: list[str] | None = None) -> dict:
     best_c = BestTracker(metric, mode, "viol_rate", float(ev.get("best_requires_viol_le", 0.01)))
     best_u = BestTracker(metric, mode)
 
-    p = cfg["ppo"]
     n_iters, N_s, B = int(p["n_iters"]), env.N_s, env.B
     gamma, lam_gae = float(p["gamma_disc"]), float(p["gae_omega"])
     rscale = float(p.get("reward_scale", 1.0))
@@ -132,6 +148,8 @@ def main(argv: list[str] | None = None) -> dict:
         ck = torch.load(last_ckpt, map_location=device, weights_only=False)
         agent.load_state_dict(ck["agent"])
         env.load_state_dict(ck["env"])
+        if motion_scales:
+            env.motion_step_scale = cfg["env"]["motion_step_scale"] = ck["motion_step_scale"]
         best_c.load_state_dict(ck["best_c"])
         best_u.load_state_dict(ck["best_u"])
         start_it, elapsed0, episodes = ck["iteration"] + 1, ck["elapsed_s"], ck["episodes"]
@@ -150,8 +168,46 @@ def main(argv: list[str] | None = None) -> dict:
 
     timer = Timer().start()
 
+    if delta_weight and runtime.get("is_smoke_test", False):
+        sample = CovertMAEnv(cfg, n_envs=2, device=device, seed=seed)
+        sample.reset()
+        expected = sample.hold_covert_rate()
+        _, _, _, _, actual = sample.step_controls()
+        torch.testing.assert_close(expected, actual["R_sum_covert"], rtol=1e-10, atol=1e-10)
+        safe_print("HOLD_REFERENCE_SMOKE_PASS")
+
+    hold_validation = None
+    if motion_scales:
+        hold_policy = NetPolicy(lambda obs: obs.new_zeros((obs.shape[0], env.act_dim)))
+        hold_validation = evaluate_during_train(cfg, agent, device, hold_policy)["R_bar"]
+        safe_print(f"MOTION_HOLD_VALIDATION R_bar={hold_validation:.5f}")
+
+    def validation_metrics(promote: bool = False) -> dict:
+        metrics = evaluate_during_train(cfg, agent, device)
+        if not motion_scales:
+            return metrics
+        idx = motion_scales.index(env.motion_step_scale)
+        wider_rate = float("nan")
+        gain = float(p.get("motion_promotion_gain", 0.02))
+        viol_limit = float(ev.get("best_requires_viol_le", 0.01))
+        if (promote and idx + 1 < len(motion_scales) and metrics["R_bar"] >= hold_validation + gain
+                and metrics["viol_rate"] <= viol_limit):
+            next_scale = motion_scales[idx + 1]
+            wider_cfg = deepcopy(cfg)
+            wider_cfg["env"]["motion_step_scale"] = next_scale
+            wider = evaluate_during_train(wider_cfg, agent, device)
+            wider_rate = wider["R_bar"]
+            if wider_rate >= metrics["R_bar"] + gain and wider["viol_rate"] <= viol_limit:
+                env.motion_step_scale = cfg["env"]["motion_step_scale"] = next_scale
+                metrics = wider
+                safe_print(f"MOTION_PROMOTE scale={next_scale:g} R_bar={wider_rate:.5f}")
+        return {**metrics, "motion_step_scale": env.motion_step_scale,
+                "hold_validation_R_bar": hold_validation, "wider_validation_R_bar": wider_rate}
+
     def consider_checkpoint(metrics: dict, iteration: int) -> None:
         snap = {"agent": agent.state_dict(), "iteration": iteration, "metrics": metrics}
+        if motion_scales:
+            snap["motion_step_scale"] = env.motion_step_scale
         if best_c.update(metrics, iteration):
             save_ckpt(run.path / "best_model.pt", **snap)
         if best_u.update(metrics, iteration):
@@ -159,7 +215,7 @@ def main(argv: list[str] | None = None) -> dict:
 
     if start_it == 1 and bool(ev.get("eval_at_start", True)):
         # 2026-11-08: điểm xuất phát của đường hội tụ (policy khởi tạo, chưa update) -> eval_log iteration 0
-        em0 = evaluate_during_train(cfg, agent, device)
+        em0 = validation_metrics()
         eval_log.write({"iteration": 0, "env_steps": 0, **em0, "lambda_dual": agent.lam, "elapsed_s": 0.0})
         if ev.get("select_initial_checkpoint", False):
             consider_checkpoint(em0, 0)
@@ -182,11 +238,17 @@ def main(argv: list[str] | None = None) -> dict:
         C = torch.zeros(N_s, B, device=device)
         VR = torch.zeros(N_s, B, device=device)
         VC = torch.zeros(N_s, B, device=device)
+        motion_delta = torch.zeros_like(R) if delta_weight else None
         acc = {k: 0.0 for k in ("R_sum", "R_cov", "viol", "chi", "margin", "eta", "rep", "muw")}
         for t in range(N_s):
             on = agent.norm(obs)
             u, logp, vr, vc = agent.act(on)
+            hold_rate = env.hold_covert_rate() if motion_delta is not None else None
             obs_next, r, c, done, info = env.step(torch.tanh(u))
+            if covert_motion:
+                r = info["R_sum_covert"] - env.rho_rep * info["rep_frac"]
+            if motion_delta is not None:
+                motion_delta[t] = info["R_sum_covert"] - hold_rate
             O[t], Oraw[t], U[t], LP[t], R[t], C[t], VR[t], VC[t] = on, obs, u, logp, r * rscale, c, vr, vc
             # cộng dồn trên GPU (không .item() mỗi bước -> tránh đồng bộ)
             acc["R_sum"] = acc["R_sum"] + info["R_sum"].mean()
@@ -214,6 +276,8 @@ def main(argv: list[str] | None = None) -> dict:
                  "ret_r": ret_r.reshape(-1), "ret_c": ret_c.reshape(-1)}
         if bins is not None:
             batch["bin"] = bins.to(device).repeat(N_s)                     # khớp thứ tự [N_s, B] -> [N_s*B]
+        if motion_delta is not None:
+            batch["motion_delta"] = motion_delta.flatten()
         st = agent.update(batch, check_ratio=(it == 1))
         mean_cost = C.mean().item()
         if bins is not None:
@@ -234,19 +298,25 @@ def main(argv: list[str] | None = None) -> dict:
                "margin_dB": acc["margin"], "mu_w_log10_rel": acc["muw"],
                "eta_mov": acc["eta"], "rep_frac": acc["rep"], "lambda_dual": lam,
                **st, "lr": lr, "episode_time_s": ep_time, "elapsed_s": elapsed}
+        if motion_delta is not None:
+            row.update(motion_delta_R=motion_delta.mean().item(),
+                       motion_improves_frac=(motion_delta > 0.0).float().mean().item())
+        if motion_scales:
+            row["motion_step_scale"] = env.motion_step_scale
         train_log.write(row)
         if it == 1 and not (st["ratio_check"] < 1e-4):
             safe_print(f"[CẢNH BÁO] sanity check ratio != 1 trước update đầu: max|ratio-1| = {st['ratio_check']:.2e}")
 
         if it % eval_every == 0 or it == n_iters:
-            em = evaluate_during_train(cfg, agent, device)
+            em = validation_metrics(promote=True)
             eval_log.write({"iteration": it, "env_steps": it * B * N_s, **em, "lambda_dual": lam,
                             "elapsed_s": elapsed})
             consider_checkpoint(em, it)
         if it % ckpt_every == 0 or it == n_iters:
+            motion_state = {"motion_step_scale": env.motion_step_scale} if motion_scales else {}
             save_ckpt(last_ckpt, agent=agent.state_dict(), env=env.state_dict(), iteration=it,
                       elapsed_s=elapsed, episodes=episodes, best_c=best_c.state_dict(),
-                      best_u=best_u.state_dict(), **torch_rng_state(device))
+                      best_u=best_u.state_dict(), **motion_state, **torch_rng_state(device))
         pbar.set_postfix(r=f"{reward_mean:.3f}", r10=f"{sum(recent) / len(recent):.3f}",
                          viol=f"{row['viol_rate']:.3f}", lam=f"{lam:.2f}", t_ep=f"{ep_time:.1f}s")
     pbar.close()
@@ -254,15 +324,26 @@ def main(argv: list[str] | None = None) -> dict:
 
     # ---- chọn model cho đánh giá cuối: best (thỏa ràng buộc vi phạm) > best không ràng buộc > cuối
     chosen = "last"
+    selected_iteration = n_iters
     for name in ("best_model.pt", "best_model_unconstrained.pt"):
         f = run.path / name
         if f.exists():
-            agent.load_state_dict(torch.load(f, map_location=device, weights_only=False)["agent"], load_opt=False)
+            checkpoint = torch.load(f, map_location=device, weights_only=False)
+            agent.load_state_dict(checkpoint["agent"], load_opt=False)
+            selected_iteration = checkpoint["iteration"]
+            if motion_scales:
+                cfg["env"]["motion_step_scale"] = checkpoint["motion_step_scale"]
             chosen = name
             break
+    extra = {"model_used": chosen, "lambda_final": agent.lam}
+    if motion_scales or delta_weight:
+        extra.update(selected_iteration=selected_iteration, motion_counterfactual_weight=delta_weight,
+                     motion_step_scale=cfg["env"]["motion_step_scale"])
+    if motion_scales:
+        save_yaml(cfg, run.path / "config.yaml")
     safe_print(f"Train xong ({fmt_hms(train_time)}). Đánh giá cuối với {chosen} ...")
     summary = final_evaluation(cfg, NetPolicy(agent.inference_action()), run, device, train_time_s=train_time,
-                               extra={"model_used": chosen, "lambda_final": agent.lam})
+                               extra=extra)
     run.finish(train_time_s=train_time, model_used=chosen)
     safe_print(f"Tổng thời gian run: {fmt_hms(elapsed0 + timer.elapsed + summary['eval_time_s'])} -> {run.path}")
     return summary

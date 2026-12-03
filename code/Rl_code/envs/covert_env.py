@@ -577,6 +577,27 @@ class CovertMAEnv:
         return result
 
     # ------------------------------------------------------------------ một slot
+    def _true_slot_sinr_and_leakage(self, positions: torch.Tensor, W: torch.Tensor, est: dict):
+        tr = self.truth(positions)
+        h0_true = tr["h0"]
+        if self.warden_err_mode == "worst":
+            dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
+            h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
+        noise = self.user_noise(oracle=True)
+        return sinr(tr["Hc"], W, noise=noise), leakage_true(W, h0_true), tr["Hc"], noise
+
+    @torch.no_grad()
+    def hold_covert_rate(self) -> torch.Tensor:
+        """Score zero motion on this slot without advancing the rollout or sampling a new channel."""
+        if (self.itf["bf_mode"] != "learned" or self.frozen_beamformer is None or not self.itf["rescale"]
+                or self.itf["use_mu_action"] or self.itf["use_margin"]):
+            raise ValueError("The hold reference requires the frozen, rescaled motion beamformer")
+        est = self.est_model(self.T, normalize_users=True, aod_weight=self.aod_penalty_weight)
+        W0 = project_power(self.frozen_beamformer(self, est), self.p_max)
+        W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
+        gam, leak, _, _ = self._true_slot_sinr_and_leakage(self.T, W, est)
+        return torch.where(leak > self.p_th * (1 + 1e-9), 0.0, torch.log2(1.0 + gam).sum(-1))
+
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
                       a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
                       rescale: bool | None = None, bf_mode: str | None = None,
@@ -646,16 +667,9 @@ class CovertMAEnv:
             self.last_ap_step_time = time.perf_counter() - ap_start
 
         # 4) Đánh giá trên kênh THẬT [Eq. (9)–(11)]
-        tr = self.truth(T_new)
-        h0_true = tr["h0"]
-        if self.warden_err_mode == "worst":
-            dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
-            h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
-        true_noise = self.user_noise(oracle=True)
-        gam = sinr(tr["Hc"], W, noise=true_noise)
+        gam, P_true, Hc_true, true_noise = self._true_slot_sinr_and_leakage(T_new, W, est)
         rate = torch.log2(1.0 + gam).sum(-1)
         R_sum = eta * rate
-        P_true = leakage_true(W, h0_true)
         P_bar = self.robust_amp(W, est) ** 2
         c3_ok = P_bar <= self.p_th * (1.0 + 1e-6)
 
@@ -690,7 +704,7 @@ class CovertMAEnv:
             info["eps_rho"] = est["eps_rho"]
             info["gammaJ"] = self.mon["gammaJ"]
         if self.record_unscaled_rate:
-            unscaled_sinr = sinr(tr["Hc"], W0, noise=true_noise)
+            unscaled_sinr = sinr(Hc_true, W0, noise=true_noise)
             info["R_sum_before_chi"] = eta * torch.log2(1.0 + unscaled_sinr).sum(-1)
         if self.data_jamming:
             info["data_noise_est"] = self.user_noise()

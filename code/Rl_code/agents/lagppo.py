@@ -197,6 +197,10 @@ class LagPPO:
             adv = batch["adv_r"]
         if p.get("adv_norm", True):
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        if "motion_delta" in batch:
+            delta = batch["motion_delta"]
+            delta = (delta - delta.mean()) / (delta.std(unbiased=False) + 1e-8)
+            adv = adv + float(p["motion_counterfactual_weight"]) * delta
         ret_r = batch["ret_r"]
         if self.ret_rms is not None:
             # E4: cập nhật thống kê return rồi đưa target về thang chuẩn hóa

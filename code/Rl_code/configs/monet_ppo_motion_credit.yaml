@@ -1,0 +1,15 @@
+_base_: monet_ppo_motion_pilot.yaml
+algo: ppo_motion_credit
+time:
+  keep_positions: false
+env:
+  motion_step_scale: 1.0
+  move_deadzone: 0.02
+ppo:
+  init_checkpoint: null
+  optimize_covert_motion: true
+eval:
+  select_initial_checkpoint: true
+  robust_diagnostics: true
+runtime:
+  results_root: results_monet_ppo_motion_credit

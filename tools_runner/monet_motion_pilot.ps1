@@ -4,14 +4,16 @@ param(
     [switch]$Guidance,
     [switch]$Probe,
     [switch]$Rollout,
-    [switch]$Imitation
+    [switch]$Imitation,
+    [ValidateSet('curriculum','counterfactual')][string]$MotionPpo
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $logs = (New-Item -ItemType Directory -Path 'logs' -Force).FullName
-$status = Join-Path $logs 'status.log'
+$statusName = if ($MotionPpo) { "status_$MotionPpo.log" } else { 'status.log' }
+$status = Join-Path $logs $statusName
 
 function Write-Status([string]$Message) {
     "$(Get-Date -Format s) $Message" | Out-File -LiteralPath $status -Append -Encoding utf8
@@ -46,6 +48,7 @@ try {
     $process = Get-Process -Id $PID
     $threads = if ($Rollout) { [Environment]::ProcessorCount } elseif ($Guidance -or $Probe) { 25 } else { 16 }
     $mask = (1L -shl $threads) - 1L
+    if ($MotionPpo -eq 'counterfactual') { $mask = 4294901760L }
     $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
     $env:OMP_NUM_THREADS = "$threads"
@@ -53,9 +56,28 @@ try {
     $env:OPENBLAS_NUM_THREADS = "$threads"
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
-    $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
+    $tempName = if ($MotionPpo) { ".tmp_$MotionPpo" } else { '.tmp' }
+    $env:TEMP = (New-Item -ItemType Directory -Path $tempName -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    if ($MotionPpo) {
+        $ppoArgs = @('-u','code/Rl_code/train.py','--config','code/Rl_code/configs/monet_ppo_motion_credit.yaml',
+                     '--experiment','monet_fd','--device','cuda:0','--seed','0',
+                     '--set',"env.frozen_beamformer_checkpoint=$Checkpoint",'--set',"algo=ppo_motion_$MotionPpo",
+                     '--set','eval.final_sweeps=[p_max]','--set','eval.eval_p_max_during_train_dBm=[30]',
+                     '--set','power.p_max_eval_dBm=[30]','--set','power.p_max_train_dBm=[30,30]',
+                     '--set','monet.P_J_dBm=20','--set','monet.P_J_train_dBm=null')
+        if ($MotionPpo -eq 'curriculum') {
+            $ppoArgs += @('--set','ppo.motion_step_scales=[0.15,0.30,0.60,1.0]','--set','ppo.motion_promotion_gain=0.02')
+        } else {
+            $ppoArgs += @('--set','ppo.motion_counterfactual_weight=0.25')
+        }
+        $fullRoot = "results_monet_ppo_motion_credit/$MotionPpo"
+        Invoke-Stage "smoke_$MotionPpo" ($ppoArgs + @('--smoke_test','--set',"runtime.results_root=results_smoke/$MotionPpo"))
+        Invoke-Stage "train_$MotionPpo" ($ppoArgs + @('--set',"runtime.results_root=$fullRoot"))
+        Write-Status 'ALL_DONE'
+        exit 0
+    }
     if ($Imitation) {
         $imitationArgs = @('-u','code/Rl_code/bc_pretrain.py','--config','code/Rl_code/configs/monet_pga_motion_imitation.yaml',
                            '--experiment','monet_fd','--device','cuda:0','--seed','0',
