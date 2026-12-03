@@ -29,6 +29,9 @@ class LagPPO:
     def __init__(self, obs_dim: int, act_dim: int, cfg: dict, device: torch.device,
                  cond_idx: tuple[int, int] | None = None) -> None:
         p, n, c = cfg["ppo"], cfg["network"], cfg.get("cmdp", {})
+        if n.get("type") == "antenna_motion":
+            s = cfg["system"]
+            n = {**n, "motion_shape": (s["N"], s["K"], max(s["L_users"], s["L_warden"]))}
         self.device = device
         self.cfg = cfg
         self.lagrangian = bool(p.get("lagrangian", True))

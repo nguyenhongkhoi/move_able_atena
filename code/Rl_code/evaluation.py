@@ -63,6 +63,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     env = CovertMAEnv(cfg, n_envs=B, device=device, seed=0,
                       sampling_device="cpu" if sampling == "cpu" else None)
     env.timing = timing
+    env.profile_ap = timing and bool(ev.get("profile_ap", False))
     robust_diagnostics = bool(ev.get("robust_diagnostics", False))
     env.record_unscaled_rate = robust_diagnostics
     # baseline không đọc obs (PGA, BSUM, FPA-WMMSE): không tính gradient/đích PGA trong state
@@ -80,6 +81,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         if j == -n_warm or j == 0:                               # (khởi tạo lại) mọi bộ cộng dồn
             t_start = time.perf_counter()
             pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
+            obs_time, ap_step_time = 0.0, 0.0
             ep_R, ep_Rraw = [], []
             chi_samples = []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
@@ -94,6 +96,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         accR = torch.zeros(B, dtype=torch.float64, device=device)
         accRraw = torch.zeros(B, dtype=torch.float64, device=device)
         for _ in range(env.N_s):
+            if env.profile_ap:
+                obs_time += env.last_obs_time
             if timing:
                 _sync(device)
             t0 = time.perf_counter()
@@ -108,6 +112,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
                 else:
                     obs, r, c, done, info = env.step(ctrl)
             bf_time += env.last_bf_time if timing else 0.0
+            if env.profile_ap:
+                ap_step_time += env.last_ap_step_time
             n_inst_steps += B
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
@@ -157,6 +163,10 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
+    if env.profile_ap:
+        scale = 1000.0 / max(1, n_inst_steps)
+        out.update(ap_observation_ms=scale * obs_time, ap_step_ms=scale * ap_step_time,
+                   ap_total_ms=scale * (obs_time + pol_time + ap_step_time))
     if robust_diagnostics:
         chi = torch.cat(chi_samples)
         contracted = chi[chi < 1.0 - 1e-9]

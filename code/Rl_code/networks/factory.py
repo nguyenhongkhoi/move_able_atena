@@ -16,11 +16,13 @@ import torch
 import torch.nn as nn
 
 from .amplitude import AmplitudeFeatures
+from .motion import AntennaMotionMean
 from .fourier import FourierFeatures, FourierValueNet
 from .mlp import GaussianActor, ValueNet, mlp
 from .vqc import QuantumGaussianActor, QuantumValueNet, vqc_cfg
 
-NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier", "fourier_mlp", "amplitude_mlp", "mlp_matched_amp")
+NET_TYPES = ("mlp", "vqc", "hybrid", "mlp_matched", "fourier", "fourier_mlp", "amplitude_mlp", "mlp_matched_amp",
+             "antenna_motion")
 
 
 def n_params(m: nn.Module) -> int:
@@ -55,6 +57,12 @@ def net_type(n_cfg: dict) -> str:
 def build_actor(obs_dim: int, act_dim: int, n_cfg: dict, margin_head: dict | None = None,
                 cond_idx: tuple[int, int] | None = None) -> nn.Module:
     t = net_type(n_cfg)
+    if t == "antenna_motion":
+        n, k, paths = n_cfg["motion_shape"]
+        if act_dim != 2 * n or margin_head:
+            raise ValueError("The antenna motion actor needs exactly two actions per antenna")
+        mean = AntennaMotionMean(obs_dim, n, k, paths, int(n_cfg["motion_width"]))
+        return GaussianActor(obs_dim, act_dim, [], log_std_init=n_cfg["log_std_init"], mean_network=mean)
     if t in ("vqc", "hybrid"):
         if margin_head:
             raise ValueError("network.margin_head chưa hỗ trợ actor VQC -> đặt margin_head.enabled=false")

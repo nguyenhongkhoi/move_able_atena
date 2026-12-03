@@ -119,7 +119,18 @@ class CovertMAEnv:
         self.timing = False
         self.record_unscaled_rate = False
         self.last_bf_time = 0.0
+        self.profile_ap = False
+        self.last_obs_time = 0.0
+        self.last_ap_step_time = 0.0
         self.bootstrap_cqi_mmse = bool(ecfg.get("bootstrap_cqi_mmse", True))
+        self.frozen_beamformer = None
+        if self.itf["bf_mode"] == "learned":
+            from networks.neural_beamforming import load_frozen_beamformer
+
+            checkpoint = ecfg.get("frozen_beamformer_checkpoint")
+            if not checkpoint:
+                raise ValueError("Missing frozen beamformer checkpoint")
+            self.frozen_beamformer = load_frozen_beamformer(checkpoint, self.N, self.K, self.device)
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
@@ -553,7 +564,16 @@ class CovertMAEnv:
         return torch.where(n < self.move_deadzone * self.dmax, torch.zeros_like(d), d)
 
     def step(self, action: torch.Tensor):
-        return self.step_controls(**self.action_to_controls(action))
+        if not self.profile_ap:
+            return self.step_controls(**self.action_to_controls(action))
+        self._sync()
+        start = time.perf_counter()
+        controls = self.action_to_controls(action)
+        self._sync()
+        decode_time = time.perf_counter() - start
+        result = self.step_controls(**controls)
+        self.last_ap_step_time += decode_time
+        return result
 
     # ------------------------------------------------------------------ một slot
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
@@ -571,6 +591,9 @@ class CovertMAEnv:
         - rescale: None -> theo interface.
         """
         assert self.t < self.N_s, "Episode đã kết thúc, gọi reset()"
+        if self.profile_ap:
+            self._sync()
+            ap_start = time.perf_counter()
         B, dev = self.B, self.device
         T_prev = self.T
         # 1) Vị trí: chiếu vào M, Δmax, repair [Của tôi, Sec. 5.2]
@@ -596,6 +619,8 @@ class CovertMAEnv:
             W0 = project_power(W_raw.to(torch.complex128), self.p_max)
         elif beamformer is not None:
             W0 = project_power(beamformer(est).to(torch.complex128), self.p_max)
+        elif mode == "learned" and self.frozen_beamformer is not None:
+            W0 = project_power(self.frozen_beamformer(self, est), self.p_max)
         elif mode == "wmmse":
             W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
                        self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
@@ -615,6 +640,9 @@ class CovertMAEnv:
         if self.timing:
             self._sync()
             self.last_bf_time = time.perf_counter() - t_bf0
+        if self.profile_ap:
+            self._sync()
+            self.last_ap_step_time = time.perf_counter() - ap_start
 
         # 4) Đánh giá trên kênh THẬT [Eq. (9)–(11)]
         tr = self.truth(T_new)
@@ -683,6 +711,9 @@ class CovertMAEnv:
     # ------------------------------------------------------------------ observation
     def _obs(self) -> torch.Tensor:
         """Observation tại đầu slot kế tiếp (02_mdp_design.md mục 5)."""
+        if self.profile_ap:
+            self._sync()
+            obs_start = time.perf_counter()
         B = self.B
         est = self.estimates()                                   # block hiện tại, vị trí T^{t-1}
         sqb = torch.sqrt(self.geo.beta).clamp_min(1e-300)        # [B,K+1]
@@ -747,6 +778,9 @@ class CovertMAEnv:
             parts.append(self.user_noise().log())
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
+        if self.profile_ap:
+            self._sync()
+            self.last_obs_time = time.perf_counter() - obs_start
         return obs
 
     # ------------------------------------------------------------------ tiện ích

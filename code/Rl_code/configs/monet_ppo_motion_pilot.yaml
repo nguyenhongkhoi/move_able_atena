@@ -1,0 +1,48 @@
+_base_: default.yaml
+algo: ppo_antenna_motion_pilot
+trainer: ppo
+system:
+  N: 6
+  K: 3
+power:
+  p_max_train_dBm: [30.0, 30.0]
+  p_max_eval_dBm: [30.0]
+  summary_p_max_dBm: 30.0
+env:
+  antenna_mode: ma
+  interface: proposed
+  interface_overrides:
+    pos_action: displacement_full
+    bf_mode: learned
+    use_mu_action: false
+    use_margin: false
+  obs_grad: false
+  obs_target: false
+  move_deadzone: 0.0
+  bootstrap_cqi_mmse: false
+ppo:
+  n_iters: 100
+network:
+  type: antenna_motion
+  motion_width: 64
+  critic_hidden: [128, 128]
+  log_std_init: -1.5
+  margin_bias_init: null
+  pos_beta_bias_init: null
+  margin_head:
+    enabled: false
+eval:
+  qimarl_split: validation
+  validation_seed_base: 200000
+  eval_seed_base: 200000
+  channel_sampling: cpu
+  eval_batch: 50
+  n_eval_ep_final: 200
+monet:
+  P_J_dBm: 20.0
+  P_J_train_dBm: null
+motion_pilot:
+  timing_episodes: 10
+  timing_warmup_episodes: 1
+runtime:
+  cuda_reserve_mib: 1536
