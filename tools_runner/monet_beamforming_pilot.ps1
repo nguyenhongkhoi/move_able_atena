@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Commit,
-    [string]$Config = 'code/Rl_code/configs/monet_beamforming_pilot.yaml'
+    [string]$Config = 'code/Rl_code/configs/monet_beamforming_pilot.yaml',
+    [string]$Checkpoint = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,8 +44,14 @@ try {
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=65535 THREADS=16"
-    $common = @('-u','code/Rl_code/beamforming_pilot.py','--config',$Config,
-                '--experiment','monet_fd','--seed','0','--device','cuda:0')
+    $entry = 'code/Rl_code/beamforming_pilot.py'
+    $extra = @()
+    if ($Checkpoint) {
+        if (-not (Test-Path -LiteralPath $Checkpoint -PathType Leaf)) { throw 'Checkpoint is missing' }
+        $entry = 'code/Rl_code/evaluate_beamforming_trajectory.py'
+        $extra = @('--checkpoint',$Checkpoint)
+    }
+    $common = @('-u',$entry,'--config',$Config,'--experiment','monet_fd','--seed','0','--device','cuda:0') + $extra
     Invoke-Stage 'smoke' ($common + @('--smoke_test','--set','runtime.results_root=results_smoke'))
     Invoke-Stage 'full' $common
     Write-Status 'ALL_DONE'

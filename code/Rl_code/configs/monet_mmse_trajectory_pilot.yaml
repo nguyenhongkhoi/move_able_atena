@@ -1,0 +1,16 @@
+_base_: monet_mmse_beamforming_pilot.yaml
+algo: gs_full_beamforming_replay
+trainer: none
+env:
+  antenna_mode: ma
+  interface: proposed
+  pga_target_iters: 10
+  obs_target: true
+beamforming:
+  wmmse_iters: 8
+trajectory_pilot:
+  timing_episodes: 10
+  timing_warmup_episodes: 1
+  parity_gap: 0.3
+runtime:
+  results_root: results_monet_mmse_trajectory_pilot
