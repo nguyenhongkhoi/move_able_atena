@@ -219,6 +219,10 @@ def run_study(cfg: dict, variant: str, device: torch.device, smoke: bool) -> Non
                           projection_ridge=beam.projection_ridge, residual_scale=beam.residual_scale,
                           ranker=ranker.state_dict() if ranker is not None else None,
                           obs_rms=ranker.normalizer.state_dict() if ranker is not None else None)
+        save_ckpt(run / "last_model.pt", beamformer=beam.state_dict(), round=rounds, beam_updates=beam_steps,
+                  projection_ridge=beam.projection_ridge, residual_scale=beam.residual_scale,
+                  ranker=ranker.state_dict() if ranker is not None else None,
+                  obs_rms=ranker.normalizer.state_dict() if ranker is not None else None)
         selected = torch.load(run / "best_model.pt", map_location=device, weights_only=False)
         beam.load_state_dict(selected["beamformer"])
         if ranker is not None:
