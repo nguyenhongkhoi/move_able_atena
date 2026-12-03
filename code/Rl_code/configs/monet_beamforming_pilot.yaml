@@ -1,0 +1,39 @@
+_base_: default.yaml
+experiment: monet_fd
+algo: neural_beamforming_pilot
+trainer: direct_sum_rate
+system:
+  N: 6
+  K: 3
+env:
+  antenna_mode: fpa
+  interface: abl_full_action
+  bootstrap_cqi_mmse: false
+  obs_grad: false
+  obs_target: false
+power:
+  summary_p_max_dBm: 30.0
+monet:
+  P_J_dBm: 20.0
+eval:
+  qimarl_split: validation
+  validation_seed_base: 200000
+  eval_seed_base: 200000
+  channel_sampling: cpu
+  eval_batch: 50
+  n_eval_ep_final: 200
+  n_tune_ep: 50
+beam_pilot:
+  hidden: 192
+  train_batch: 768
+  slots_per_batch: 16
+  jitter_layouts: true
+  lr: 0.0003
+  train_minutes: 20.0
+  max_updates: 12000
+  log_every: 50
+  reference_tune_seed: 1200000
+  parity_gap: 0.3
+runtime:
+  results_root: results_monet_beamforming_pilot
+  cuda_reserve_mib: 1536

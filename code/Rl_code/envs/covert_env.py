@@ -118,6 +118,7 @@ class CovertMAEnv:
         self.timing = False
         self.record_unscaled_rate = False
         self.last_bf_time = 0.0
+        self.bootstrap_cqi_mmse = bool(ecfg.get("bootstrap_cqi_mmse", True))
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
@@ -444,13 +445,17 @@ class CovertMAEnv:
         if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
             self.T = self.fpa_positions[None].expand(B, -1, -1).clone()
         self.t = 0
-        # CQI ban đầu: SINR ước lượng với MMSE (mu_ref) đã rescale tại T^0 [Đề xuất]
-        est = self.est_model(normalize_users=True)
-        a0 = torch.zeros(B, dtype=torch.float64, device=self.device)
-        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
-        W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
-        self.W_prev = W
-        self.cqi = sinr(est["Hc"], W)
+        if self.bootstrap_cqi_mmse:
+            # CQI ban đầu dùng SINR ước lượng của MMSE (mu_ref) sau khi co tại T^0.
+            est = self.est_model(normalize_users=True)
+            a0 = torch.zeros(B, dtype=torch.float64, device=self.device)
+            W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
+            W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
+            self.W_prev = W
+            self.cqi = sinr(est["Hc"], W)
+        else:
+            self.W_prev = torch.zeros(B, self.N, self.K, dtype=torch.complex128, device=self.device)
+            self.cqi = torch.zeros(B, self.K, dtype=torch.float64, device=self.device)
         return self._obs()
 
     # ------------------------------------------------------------------ kênh
