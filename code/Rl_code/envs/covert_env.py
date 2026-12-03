@@ -139,6 +139,15 @@ class CovertMAEnv:
         self.mon: dict | None = None
         if self.monet:
             self._monet_init(mc)
+        self.aod_penalty_log_span = float(mc.get("aod_penalty_log_span", 0.0))
+        if not 0.0 <= self.aod_penalty_log_span <= 2.0:
+            raise ValueError("monet.aod_penalty_log_span phải nằm trong [0, 2]")
+        if self.aod_penalty_log_span and not (
+            self.monet and self.data_jamming
+            and self.mon_cfg["gamma0_mode"] == self.mon_cfg["chi_mode"] == "aod"
+            and self.itf["bf_mode"] == "wmmse" and self.itf["rescale"] and not self.itf["use_margin"]
+        ):
+            raise ValueError("Học trọng số AoD cần MONET full-duplex, WMMSE và chi robust, không dùng margin")
         if self.data_jamming:
             self.data_gen = torch.Generator(device=self.device)
             self.data_gen.manual_seed(int(seed) ^ 0x4A414D)
@@ -262,11 +271,12 @@ class CovertMAEnv:
         return min(self.t, self.N_s - 1)
 
     def est_model(self, T: torch.Tensor | None = None, oracle: bool = False, *,
-                  normalize_users: bool = False) -> dict:
+                  normalize_users: bool = False, aod_weight: torch.Tensor | None = None) -> dict:
         """Kênh + mô hình robust tại vị trí T cho slot hiện tại.
 
         oracle=False: những gì AP biết (ước lượng). oracle=True: kênh thật, sai số = 0 (PGA-oracle).
         normalize_users=True: tạo kênh user tương đương với nhiễu chuẩn hóa bằng 1.
+        aod_weight chỉ nhân số hạng AoD trong G0 của bộ giải.
         Bản hội nghị (monet tắt): y hệt estimates()/truth() cũ. MONET: gốc tọa độ ở tâm vùng,
         AoD warden ước lượng theo block / thật theo slot, eps_g và eps_rho theo slot.
         """
@@ -301,7 +311,7 @@ class CovertMAEnv:
             Sig = error_covariance(F[:, 1:], self.geo.omega[:, 1:], nu)
         g0n = torch.linalg.vector_norm(g[:, 0], dim=-1)
         if self.monet and self.mon_cfg["gamma0_mode"] == "aod" and not oracle:
-            G0 = gamma0_aod(h[:, 0], F[:, 0], g0n, eps_g, Tc, eps_rho)
+            G0 = gamma0_aod(h[:, 0], F[:, 0], g0n, eps_g, Tc, eps_rho, aod_weight)
         else:
             G0 = gamma0(h[:, 0], F[:, 0], eps_g)
         if normalize_users and self.data_jamming and (self.data_jam_feedback or oracle):
@@ -370,6 +380,8 @@ class CovertMAEnv:
         if self.itf["use_mu_action"]:
             a += 1
         if self.itf["use_margin"]:
+            a += 1
+        if self.aod_penalty_log_span:
             a += 1
         self.act_dim = a
         # F4 (v8): vị trí (p_n, mu_n) trong state cho nhánh margin riêng của actor.
@@ -514,6 +526,9 @@ class CovertMAEnv:
         if self.itf["use_margin"]:
             out["margin_db"] = 0.5 * self.margin_max * (1.0 + a[:, i])            # Eq. (29)
             i += 1
+        if self.aod_penalty_log_span:
+            out["a_aod"] = a[:, i]
+            i += 1
         assert i == self.act_dim, (i, self.act_dim)
         return out
 
@@ -534,13 +549,14 @@ class CovertMAEnv:
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
                       a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
                       rescale: bool | None = None, bf_mode: str | None = None,
-                      W_fixed: torch.Tensor | None = None):
+                      W_fixed: torch.Tensor | None = None, a_aod: torch.Tensor | None = None):
         """Thực hiện một slot với điều khiển tường minh.
 
         - T_raw: vị trí thô mong muốn [B,N,2] (None = giữ nguyên); luôn đi qua chiếu + Δmax + repair.
         - W_raw: beamformer từ action (bf_mode raw) -> chỉ chiếu (C1).
         - W_fixed: beamformer do baseline tự tính (vd PDA) -> chiếu (C1).
         - a_mu: [-1,1] -> mu_w (mặc định 0 -> mu_ref); margin_db: [0, m_max] (mặc định 0).
+        - a_aod: [-1,1] -> hệ số nhân số hạng AoD trong G0, mặc định 1 khi không có action.
         - rescale: None -> theo interface.
         """
         assert self.t < self.N_s, "Episode đã kết thúc, gọi reset()"
@@ -559,7 +575,11 @@ class CovertMAEnv:
         if self.timing:
             self._sync()
             t_bf0 = time.perf_counter()
-        est = self.est_model(T_new, normalize_users=True)
+        aod_log_weight = None
+        if a_aod is not None and self.aod_penalty_log_span:
+            aod_log_weight = self.aod_penalty_log_span * a_aod.to(device=dev, dtype=torch.float64).clamp(-1, 1)
+        aod_weight = None if aod_log_weight is None else 10.0 ** aod_log_weight
+        est = self.est_model(T_new, normalize_users=True, aod_weight=aod_weight)
         a_mu_t = torch.zeros(B, dtype=torch.float64, device=dev) if a_mu is None else a_mu.to(torch.float64)
         mu_w = self.mu_mmse(est, a_mu_t)
         mode = bf_mode or self.itf["bf_mode"]
@@ -630,6 +650,8 @@ class CovertMAEnv:
         if self.monet:
             info["eps_rho"] = est["eps_rho"]
             info["gammaJ"] = self.mon["gammaJ"]
+        if self.aod_penalty_log_span:
+            info["aod_penalty_log10"] = torch.zeros_like(a_mu_t) if aod_log_weight is None else aod_log_weight
         if self.data_jamming:
             info["data_noise_est"] = self.user_noise()
             info["data_noise_true"] = self.user_noise(oracle=True)

@@ -26,6 +26,7 @@ from common.best_tracker import BestTracker  # noqa: E402
 from common.config_manager import add_common_args, config_from_args  # noqa: E402
 from common.console import safe_print, setup_utf8_stdout  # noqa: E402
 from common.logger import CSVLogger  # noqa: E402
+from common.paths import resolve_path  # noqa: E402
 from common.run_manager import RunDir, algo_tag  # noqa: E402
 from common.seed import resolve_device, restore_torch_rng, set_global_seed, torch_rng_state  # noqa: E402
 from common.timer import Timer, fmt_hms  # noqa: E402
@@ -49,7 +50,9 @@ def evaluate_during_train(cfg, agent, device) -> dict:
     val_seed = cfg["eval"].get("validation_seed_base")
     ms = [evaluate_point(cfg, pol, p, m, n, device, seed_base=val_seed, timing=False)
           for p, m in train_eval_points(cfg)]
-    keys = ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "dep_min", "chi_mean", "margin_dB")
+    keys = ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "dep_min", "chi_mean", "chi_active_frac", "margin_dB")
+    if "aod_penalty_log10_mean" in ms[0]:
+        keys += ("aod_penalty_log10_mean",)
     out = {k: sum(m[k] for m in ms) / len(ms) for k in keys}
     out["dep_min"] = min(m["dep_min"] for m in ms)
     # F3: viol_aggregate = max -> chọn best_model chỉ khi MỌI điểm (p_max, mu_a) có viol <= ngưỡng
@@ -62,6 +65,21 @@ def save_ckpt(path: Path, **obj) -> None:
     tmp = path.with_suffix(".tmp")
     torch.save(obj, tmp)
     tmp.replace(path)
+
+
+def warm_start_aod(agent: LagPPO, source: dict) -> None:
+    """Copy the Hybrid policy and critics, adding one neutral action to the actor."""
+    if agent.net_info["net_type"] != "amplitude_mlp":
+        raise ValueError("Khởi tạo trọng số AoD từ checkpoint cần actor amplitude_mlp")
+    actor_state = dict(source["actor"])
+    target = agent.actor.state_dict()
+    for key in ("mean.1.weight", "mean.1.bias", "log_std"):
+        old, new = actor_state[key], target[key]
+        if old.shape != new[:-1].shape:
+            raise ValueError(f"{key}: checkpoint phải ít hơn đúng một chiều hành động AoD")
+        extra = new[-1:] if key == "log_std" else torch.zeros_like(new[-1:])
+        actor_state[key] = torch.cat((old, extra))
+    agent.load_state_dict({**source, "actor": actor_state}, load_opt=False)
 
 
 def main(argv: list[str] | None = None) -> dict:
@@ -100,8 +118,10 @@ def main(argv: list[str] | None = None) -> dict:
     # BC (2026-11-07): xuất phát từ policy học bắt chước (bc_pretrain.py). Chỉ nạp actor + obs_rms;
     # critic học lại từ đầu. log_std lấy theo config hiện tại (network.log_std_init), không theo checkpoint.
     ic = cfg["ppo"].get("init_checkpoint")
+    aod_ic = cfg["ppo"].get("warm_start_aod_checkpoint")
+    if aod_ic and (not env.aod_penalty_log_span or ic):
+        raise ValueError("warm_start_aod_checkpoint cần action AoD và dùng riêng với init_checkpoint")
     if ic and not args.resume:
-        from common.paths import resolve_path
         sd = torch.load(resolve_path(ic), map_location=device, weights_only=False)["agent"]
         log_std = agent.actor.log_std.detach().clone()
         agent.actor.load_state_dict(sd["actor"])
@@ -110,6 +130,10 @@ def main(argv: list[str] | None = None) -> dict:
         if agent.obs_rms is not None and sd.get("obs_rms") is not None:
             agent.obs_rms.load_state_dict(sd["obs_rms"])
         safe_print(f"[init] actor + obs_rms từ {ic}")
+    if aod_ic and not args.resume:
+        snap = torch.load(resolve_path(aod_ic), map_location=device, weights_only=False)
+        warm_start_aod(agent, snap["agent"])
+        safe_print(f"[init AoD] Hybrid iteration {snap['iteration']}, actor AoD trung tính 10^0=1")
     ev = cfg["eval"]
     metric, mode = ev.get("best_metric", "R_bar"), ev.get("best_mode", "max")
     best_c = BestTracker(metric, mode, "viol_rate", float(ev.get("best_requires_viol_le", 0.01)))
@@ -146,11 +170,17 @@ def main(argv: list[str] | None = None) -> dict:
     run.save_meta()
 
     timer = Timer().start()
-    if start_it == 1 and bool(ev.get("eval_at_start", True)):
+    if start_it == 1 and (aod_ic or bool(ev.get("eval_at_start", True))):
         # 2026-11-08: điểm xuất phát của đường hội tụ (policy khởi tạo, chưa update) -> eval_log iteration 0
         em0 = evaluate_during_train(cfg, agent, device)
         eval_log.write({"iteration": 0, "env_steps": 0, **em0, "lambda_dual": agent.lam, "elapsed_s": 0.0})
         safe_print(f"[eval it 0] R_bar(TB)={em0['R_bar']:.3f} viol={em0['viol_rate']:.4f}")
+        if aod_ic:
+            snap = {"agent": agent.state_dict(), "iteration": 0, "metrics": em0}
+            if best_c.update(em0, 0):
+                save_ckpt(run.path / "best_model.pt", **snap)
+            if best_u.update(em0, 0):
+                save_ckpt(run.path / "best_model_unconstrained.pt", **snap)
     recent = deque(maxlen=10)
     pbar = tqdm(range(start_it, n_iters + 1), initial=start_it - 1, total=n_iters, desc=tag,
                 dynamic_ncols=True)
@@ -245,15 +275,18 @@ def main(argv: list[str] | None = None) -> dict:
 
     # ---- chọn model cho đánh giá cuối: best (thỏa ràng buộc vi phạm) > best không ràng buộc > cuối
     chosen = "last"
+    chosen_it = n_iters
     for name in ("best_model.pt", "best_model_unconstrained.pt"):
         f = run.path / name
         if f.exists():
-            agent.load_state_dict(torch.load(f, map_location=device, weights_only=False)["agent"], load_opt=False)
+            selected = torch.load(f, map_location=device, weights_only=False)
+            agent.load_state_dict(selected["agent"], load_opt=False)
+            chosen_it = selected["iteration"]
             chosen = name
             break
     safe_print(f"Train xong ({fmt_hms(train_time)}). Đánh giá cuối với {chosen} ...")
     summary = final_evaluation(cfg, NetPolicy(agent.inference_action()), run, device, train_time_s=train_time,
-                               extra={"model_used": chosen, "lambda_final": agent.lam})
+                               extra={"model_used": chosen, "model_iteration": chosen_it, "lambda_final": agent.lam})
     run.finish(train_time_s=train_time, model_used=chosen)
     safe_print(f"Tổng thời gian run: {fmt_hms(elapsed0 + timer.elapsed + summary['eval_time_s'])} -> {run.path}")
     return summary

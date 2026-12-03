@@ -37,6 +37,45 @@ def test_dims():
     assert obs.shape == (2, env.obs_dim) and torch.isfinite(obs).all()
 
 
+def test_learned_aod_penalty_preserves_robust_leakage_bound():
+    cfg = _cfg("monet_fd", monet__aod_penalty_log_span=2.0)
+    env = CovertMAEnv(cfg, n_envs=2, device="cpu", seed=0)
+    env.reset(seed=1, p_max_dBm=30)
+    assert env.act_dim == 3 * env.N + 2
+    base = env.est_model(normalize_users=True)
+    weight = torch.tensor([0.01, 100.0], dtype=torch.float64)
+    weighted = env.est_model(normalize_users=True, aod_weight=weight)
+    assert not torch.equal(base["G0"], weighted["G0"])
+    W0 = torch.ones((env.B, env.N, env.K), dtype=torch.complex128)
+    p = W0.real.new_tensor(env.p_th)
+    W, chi = env.chi_rescale(W0, base, p)
+    W_new, chi_new = env.chi_rescale(W0, weighted, p)
+    torch.testing.assert_close(W, W_new, rtol=0, atol=0)
+    torch.testing.assert_close(chi, chi_new, rtol=0, atol=0)
+
+    action = torch.zeros(env.B, env.act_dim)
+    action[:, -1] = torch.tensor([-1.0, 1.0])
+    _, _, _, _, info = env.step(action)
+    torch.testing.assert_close(info["aod_penalty_log10"], weight.log10())
+    assert torch.all(info["c3_ok_est"])
+
+
+def test_learned_aod_warm_start_preserves_hybrid_actions():
+    from agents import LagPPO
+    from train import warm_start_aod
+
+    cfg = load_config(CFG.parent / "qppo_amplitude_mlp.yaml")
+    device = torch.device("cpu")
+    old = LagPPO(172, 19, cfg, device)
+    new = LagPPO(172, 20, cfg, device)
+    warm_start_aod(new, old.state_dict())
+    obs = torch.randn(6, 172)
+    before = old.inference_action()(obs)
+    after = new.inference_action()(obs)
+    torch.testing.assert_close(before, after[:, :-1])
+    assert torch.count_nonzero(after[:, -1]).item() == 0
+
+
 def test_fourier_networks_follow_the_monet_agent_interface():
     from networks.factory import build_actor, build_critic, n_params
 

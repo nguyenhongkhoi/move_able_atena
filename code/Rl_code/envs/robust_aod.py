@@ -87,7 +87,7 @@ def rescale_chi_aod(W0: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor
 
 
 def gamma0_aod(h0_hat: torch.Tensor, F0_hat: torch.Tensor, g0_norm: torch.Tensor, eps_g: torch.Tensor,
-               Tc: torch.Tensor, eps_rho: torch.Tensor) -> torch.Tensor:
+               Tc: torch.Tensor, eps_rho: torch.Tensor, aod_weight: torch.Tensor | None = None) -> torch.Tensor:
     """Gamma0 của (22) -> [B, N, N] Hermitian. Số hạng AoD có hạng <= 2 L0."""
     outer = h0_hat[:, :, None] * h0_hat[:, None, :].conj()
     FhF = F0_hat.conj().transpose(-1, -2) @ F0_hat
@@ -95,6 +95,8 @@ def gamma0_aod(h0_hat: torch.Tensor, F0_hat: torch.Tensor, g0_norm: torch.Tensor
     dy = Tc[..., 1].to(FhF.dtype)
     GhG = dx[:, :, None] * FhF * dx[:, None, :] + dy[:, :, None] * FhF * dy[:, None, :]   # D F^H F D
     w3 = ((g0_norm + eps_g) * K0 * eps_rho) ** 2
+    if aod_weight is not None:
+        w3 = w3 * aod_weight
     G = outer + (eps_g ** 2)[:, None, None] * FhF + w3[:, None, None].to(FhF.dtype) * GhG
     return 0.5 * (G + G.conj().transpose(-1, -2))
 

@@ -77,7 +77,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             ep_R, ep_Rraw = [], []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
                     ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n",
-                     "inr_true", "inr_est")}
+                     "inr_true", "inr_est", "chi_active", "aod_weight", "aod_weight_sq")}
             dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
         active = min(B, n_episodes - j * B)
         s = slice(0, active)
@@ -108,6 +108,11 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             sums["viol"] += info["viol"][s].double().sum()
             sums["cost"] += c[s].double().sum()
             sums["chi"] += info["chi"][s].sum()
+            sums["chi_active"] += (info["chi"][s] < 1.0 - 1e-9).sum()
+            if env.aod_penalty_log_span:
+                log_weight = info["aod_penalty_log10"][s]
+                sums["aod_weight"] += log_weight.sum()
+                sums["aod_weight_sq"] += log_weight.square().sum()
             sums["margin"] += info["margin_dB"][s].sum()
             sums["eta"] += info["eta_mov"][s].sum()
             sums["rep"] += info["rep_frac"][s].sum()
@@ -138,11 +143,16 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "dep_mean": (sums["dep"] / sums["dep_n"].clamp_min(1)).item() if sums["dep_n"] > 0 else float("nan"),
         "dep_min": dep_min.item() if torch.isfinite(dep_min) else float("nan"),
         "chi_mean": (sums["chi"] / n).item(), "margin_dB": (sums["margin"] / n).item(),
+        "chi_active_frac": (sums["chi_active"] / n).item(),
         "eta_mov_mean": (sums["eta"] / n).item(), "rep_frac": (sums["rep"] / n).item(),
         "mu_w_log10_rel": (sums["muw"] / n).item(),
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
+    if env.aod_penalty_log_span:
+        mean_log_weight = sums["aod_weight"] / n
+        out["aod_penalty_log10_mean"] = mean_log_weight.item()
+        out["aod_penalty_log10_std"] = (sums["aod_weight_sq"] / n - mean_log_weight.square()).clamp_min(0).sqrt().item()
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
