@@ -135,6 +135,7 @@ class CovertMAEnv:
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
         self.pos_residual = float(ecfg.get("pos_residual_scale", 0.25))
+        self.motion_step_scale = float(ecfg.get("motion_step_scale", 1.0))
         self.move_deadzone = float(ecfg.get("move_deadzone", 0.1))
         self._gdir: torch.Tensor | None = None      # hướng grad R_hat tại T hiện tại [B,N,2] (cache từ _obs)
         self.last_grad_time = 0.0
@@ -532,7 +533,7 @@ class CovertMAEnv:
                 # BC (2026-11-07): Δ = Δmax · a (mỗi trục ±Δmax), môi trường chiếu ||Δ_n|| <= Δmax trong
                 # move_and_repair -> nhãn của thầy a = (T_PGA - T)/Δmax nằm đúng trong [-1, 1].
                 # KHÔNG tính đích PGA lúc ra quyết định (chỉ thầy dùng khi tạo nhãn).
-                d = self.dmax * a_pos
+                d = self.dmax * self.motion_step_scale * a_pos
                 out["T_raw"] = self.T + self._deadzone(d)
             elif pa == "absolute":
                 out["T_raw"] = 0.5 * (a_pos + 1.0) * self.A                     # [Gốc-Hung, Eq. (17)]

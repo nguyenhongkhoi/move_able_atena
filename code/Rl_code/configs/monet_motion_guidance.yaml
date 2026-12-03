@@ -1,0 +1,20 @@
+_base_: monet_ppo_motion_pilot.yaml
+algo: ppo_antenna_motion_warmstart
+time:
+  keep_positions: false
+env:
+  motion_step_scale: 0.5
+ppo:
+  n_iters: 80
+network:
+  log_std_init: -3.0
+eval:
+  select_initial_checkpoint: true
+motion_warmup:
+  train_batch: 256
+  max_updates: 2400
+  slots_per_layout: 8
+  layout_walk_steps: 8
+  lr: 0.0002
+  log_every: 100
+  probe_steps: [0.02, 0.05]

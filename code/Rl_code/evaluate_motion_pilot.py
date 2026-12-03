@@ -13,11 +13,52 @@ from common.console import safe_print, setup_utf8_stdout
 from common.logger import read_csv, write_csv
 from common.paths import BASELINE_DIR
 from common.seed import resolve_device
+from envs.beamforming import scale_to_power, sinr
 from evaluate import load_policy
 from evaluation import evaluate_point
+from warmup_motion import movement
 
 sys.path.append(str(BASELINE_DIR))
 from gs_full.policy import GSFullPolicy  # noqa: E402
+
+
+class HoldMotion:
+    needs_obs = False
+
+    def act(self, _env, _obs) -> dict:
+        return {"T_raw": None}
+
+
+class FixedBeamDirection:
+    needs_obs = False
+
+    def __init__(self, sizes: list[float]) -> None:
+        self.sizes = sizes
+
+    def score(self, env, positions, reference):
+        est = env.est_model(positions, normalize_users=True)
+        W, _ = env.chi_rescale(reference, est, torch.full_like(env.p_max, env.p_th))
+        return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
+
+    def act(self, env, _obs) -> dict:
+        if env.t == 0:
+            return {"T_raw": None}
+        reference = scale_to_power(env.W_prev.detach(), env.p_max)
+        with torch.enable_grad():
+            positions = env.T.detach().requires_grad_(True)
+            hold = self.score(env, positions, reference)
+            grad, = torch.autograd.grad(hold.sum(), positions)
+        direction = torch.nan_to_num(grad, nan=0.0, posinf=0.0, neginf=0.0)
+        direction = direction / torch.linalg.vector_norm(direction, dim=-1, keepdim=True).clamp_min(1e-12)
+        best_score, best_target = hold.detach(), env.T
+        for size in self.sizes:
+            target = env.T + min(float(size), env.dmax) * direction
+            placed, eta, rep = movement(env, target)
+            estimate = eta * self.score(env, placed, reference) - env.rho_rep * rep
+            better = estimate > best_score
+            best_score = torch.where(better, estimate, best_score)
+            best_target = torch.where(better[:, None, None], target, best_target)
+        return {"T_raw": best_target}
 
 
 def main() -> None:
@@ -25,6 +66,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--warmup-checkpoint", type=Path)
     args = parser.parse_args()
     run = args.run.resolve(strict=True)
     cfg = load_config(run / "config.yaml")
@@ -51,8 +93,24 @@ def main() -> None:
     safe_print(f"MOTION_COMPARISON run={run.name} checkpoint={model} episodes={episodes}")
     rates = {"ppo_motion_frozen_beam": learned}
     baselines = {"pga_frozen_beam": pga, "gs_full": gs}
+    if args.warmup_checkpoint:
+        args.warmup_checkpoint = args.warmup_checkpoint.resolve(strict=True)
+        baselines = {"warmup_motion_frozen_beam": cfg, "fixed_beam_direction": cfg,
+                     "hold_frozen_beam": cfg, **baselines}
+
+    def policy_for(name: str, settings: dict, target: torch.device):
+        if name == "ppo_motion_frozen_beam":
+            return load_policy(settings, run, model, target)
+        if name == "warmup_motion_frozen_beam":
+            return load_policy(settings, args.warmup_checkpoint.parent, args.warmup_checkpoint.name, target)
+        if name == "fixed_beam_direction":
+            return FixedBeamDirection(cfg["motion_warmup"]["probe_steps"])
+        if name == "hold_frozen_beam":
+            return HoldMotion()
+        return GSFullPolicy(settings, target)
+
     for name, baseline in baselines.items():
-        rates[name] = evaluate_point(baseline, GSFullPolicy(baseline, device), p_max, mu_a, episodes,
+        rates[name] = evaluate_point(baseline, policy_for(name, baseline, device), p_max, mu_a, episodes,
                                      device, timing=False)
         safe_print(f"RATE {name} R_bar={rates[name]['R_bar']:.4f} viol={rates[name]['viol_rate']:.4%}")
 
@@ -65,22 +123,24 @@ def main() -> None:
               "channel_sampling": ev["channel_sampling"], "n_episodes": episodes,
               "timing_device": "cpu", "timing_threads": 1, "timing_episodes": timing_episodes,
               "is_smoke_test": cfg["runtime"].get("is_smoke_test", False)}
-    comparison = []
+    rows = {name: {**common, "method": name, "R_bar": rate["R_bar"], "viol_rate": rate["viol_rate"],
+                   "eta_mov_mean": rate["eta_mov_mean"], "chi_mean": rate["chi_mean"]}
+            for name, rate in rates.items()}
+    if args.warmup_checkpoint:
+        rows["warmup_motion_frozen_beam"]["model_used"] = args.warmup_checkpoint.name
+        selected = torch.load(run / model, map_location="cpu", weights_only=False)
+        rows["ppo_motion_frozen_beam"]["selected_iteration"] = selected["iteration"]
+    write_csv(run / "motion_rate_comparison.csv", list(rows.values()))
     for name, method_cfg in {"ppo_motion_frozen_beam": cfg, **baselines}.items():
         timing_cfg = copy.deepcopy(method_cfg)
         timing_cfg["eval"].update(eval_batch=1, profile_ap=True, timing_warmup_ep=timing_warmup)
-        policy = load_policy(timing_cfg, run, model, cpu) if name == "ppo_motion_frozen_beam" else GSFullPolicy(
-            timing_cfg, cpu)
+        policy = policy_for(name, timing_cfg, cpu)
         t = evaluate_point(timing_cfg, policy, p_max, mu_a, timing_episodes, cpu, timing=True)
-        rate = rates[name]
-        row = {**common, "method": name, "R_bar": rate["R_bar"], "viol_rate": rate["viol_rate"],
-               "eta_mov_mean": rate["eta_mov_mean"], "chi_mean": rate["chi_mean"],
-               "ap_total_ms_slot_batch1": t["ap_total_ms"], "obs_ms_slot_batch1": t["ap_observation_ms"],
-               "policy_ms_slot_batch1": t["policy_time_ms"], "ap_step_ms_slot_batch1": t["ap_step_ms"]}
-        comparison.append(row)
+        rows[name].update(ap_total_ms_slot_batch1=t["ap_total_ms"], obs_ms_slot_batch1=t["ap_observation_ms"],
+                          policy_ms_slot_batch1=t["policy_time_ms"], ap_step_ms_slot_batch1=t["ap_step_ms"])
         safe_print(f"TIMING {name} AP ms/slot={t['ap_total_ms']:.4f}")
     path = run / "motion_comparison.csv"
-    write_csv(path, comparison)
+    write_csv(path, list(rows.values()))
     safe_print(f"COMPARISON output={path}")
 
 

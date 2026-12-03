@@ -149,10 +149,20 @@ def main(argv: list[str] | None = None) -> dict:
     run.save_meta()
 
     timer = Timer().start()
+
+    def consider_checkpoint(metrics: dict, iteration: int) -> None:
+        snap = {"agent": agent.state_dict(), "iteration": iteration, "metrics": metrics}
+        if best_c.update(metrics, iteration):
+            save_ckpt(run.path / "best_model.pt", **snap)
+        if best_u.update(metrics, iteration):
+            save_ckpt(run.path / "best_model_unconstrained.pt", **snap)
+
     if start_it == 1 and bool(ev.get("eval_at_start", True)):
         # 2026-11-08: điểm xuất phát của đường hội tụ (policy khởi tạo, chưa update) -> eval_log iteration 0
         em0 = evaluate_during_train(cfg, agent, device)
         eval_log.write({"iteration": 0, "env_steps": 0, **em0, "lambda_dual": agent.lam, "elapsed_s": 0.0})
+        if ev.get("select_initial_checkpoint", False):
+            consider_checkpoint(em0, 0)
         safe_print(f"[eval it 0] R_bar(TB)={em0['R_bar']:.3f} viol={em0['viol_rate']:.4f}")
     recent = deque(maxlen=10)
     pbar = tqdm(range(start_it, n_iters + 1), initial=start_it - 1, total=n_iters, desc=tag,
@@ -232,11 +242,7 @@ def main(argv: list[str] | None = None) -> dict:
             em = evaluate_during_train(cfg, agent, device)
             eval_log.write({"iteration": it, "env_steps": it * B * N_s, **em, "lambda_dual": lam,
                             "elapsed_s": elapsed})
-            snap = {"agent": agent.state_dict(), "iteration": it, "metrics": em}
-            if best_c.update(em, it):
-                save_ckpt(run.path / "best_model.pt", **snap)
-            if best_u.update(em, it):
-                save_ckpt(run.path / "best_model_unconstrained.pt", **snap)
+            consider_checkpoint(em, it)
         if it % ckpt_every == 0 or it == n_iters:
             save_ckpt(last_ckpt, agent=agent.state_dict(), env=env.state_dict(), iteration=it,
                       elapsed_s=elapsed, episodes=episodes, best_c=best_c.state_dict(),

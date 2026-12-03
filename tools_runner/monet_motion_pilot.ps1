@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Commit,
-    [Parameter(Mandatory=$true)][string]$Checkpoint
+    [Parameter(Mandatory=$true)][string]$Checkpoint,
+    [switch]$Guidance
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,7 @@ function Invoke-Stage([string]$Name, [string[]]$Arguments) {
 }
 
 function Read-Run([string]$ResultRoot) {
-    $files = @(Get-ChildItem -LiteralPath (Join-Path $ResultRoot 'ppo_antenna_motion_pilot_ma') `
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $ResultRoot $algoDir) `
               -Recurse -File -Filter 'summary.csv')
     if ($files.Count -ne 1) { throw "Expected one completed run in $ResultRoot" }
     return $files[0].DirectoryName
@@ -40,27 +41,49 @@ try {
     $Checkpoint = (Resolve-Path -LiteralPath $Checkpoint).Path
     if (-not (Test-Path -LiteralPath $Checkpoint -PathType Leaf)) { throw 'Missing frozen beamformer' }
     $process = Get-Process -Id $PID
-    $process.ProcessorAffinity = [IntPtr]65535
+    $threads = if ($Guidance) { 25 } else { 16 }
+    $mask = (1L -shl $threads) - 1L
+    $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
-    $env:OMP_NUM_THREADS = '16'
-    $env:MKL_NUM_THREADS = '16'
-    $env:OPENBLAS_NUM_THREADS = '16'
+    $env:OMP_NUM_THREADS = "$threads"
+    $env:MKL_NUM_THREADS = "$threads"
+    $env:OPENBLAS_NUM_THREADS = "$threads"
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
-    Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=65535 THREADS=16"
-    $common = @('-u','code/Rl_code/train.py','--config','code/Rl_code/configs/monet_ppo_motion_pilot.yaml',
+    Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    $config = 'code/Rl_code/configs/monet_ppo_motion_pilot.yaml'
+    $algoDir = 'ppo_antenna_motion_pilot_ma'
+    $resultRoot = 'results_monet_motion_pilot'
+    if ($Guidance) {
+        $config = 'code/Rl_code/configs/monet_motion_guidance.yaml'
+        $algoDir = 'ppo_antenna_motion_warmstart_ma'
+        $resultRoot = 'results_monet_motion_guidance'
+    }
+    $common = @('--config',$config,
                 '--experiment','monet_fd','--seed','0','--device','cuda:0',
                 '--set',"env.frozen_beamformer_checkpoint=$Checkpoint",'--set','eval.final_sweeps=[p_max]',
                 '--set','eval.eval_p_max_during_train_dBm=[30]','--set','power.p_max_eval_dBm=[30]')
-    Invoke-Stage 'smoke_train' ($common + @('--smoke_test','--set','runtime.results_root=results_smoke'))
-    $smokeRun = Read-Run 'results_smoke'
-    Invoke-Stage 'smoke_compare' @('-u','code/Rl_code/evaluate_motion_pilot.py','--run',$smokeRun,'--device','cuda:0')
-    Invoke-Stage 'train' ($common + @('--set','runtime.results_root=results_monet_motion_pilot'))
-    $fullRun = Read-Run 'results_monet_motion_pilot'
-    Write-Status "RUN $fullRun"
-    Invoke-Stage 'compare' @('-u','code/Rl_code/evaluate_motion_pilot.py','--run',$fullRun,'--device','cuda:0')
+    foreach ($smoke in @($true, $false)) {
+        $prefix = if ($smoke) { 'smoke_' } else { '' }
+        $currentRoot = if ($smoke) { 'results_smoke' } else { $resultRoot }
+        $smokeArgs = @()
+        if ($smoke) { $smokeArgs = @('--smoke_test') }
+        $trainArgs = @('-u','code/Rl_code/train.py') + $common + $smokeArgs + @('--set',"runtime.results_root=$currentRoot")
+        $compareArgs = @()
+        if ($Guidance) {
+            $out = Join-Path (Get-Location).Path "${prefix}warmup"
+            Invoke-Stage "${prefix}warmup" (@('-u','code/Rl_code/warmup_motion.py') + $common + $smokeArgs + @('--out',$out))
+            $initial = Join-Path $out 'warmup.pt'
+            $trainArgs += @('--set',"ppo.init_checkpoint=$initial")
+            $compareArgs = @('--warmup-checkpoint',$initial)
+        }
+        Invoke-Stage "${prefix}train" $trainArgs
+        $evaluated = Read-Run $currentRoot
+        Write-Status "RUN $evaluated"
+        Invoke-Stage "${prefix}compare" (@('-u','code/Rl_code/evaluate_motion_pilot.py','--run',$evaluated,'--device','cuda:0') + $compareArgs)
+    }
     Write-Status 'ALL_DONE'
     exit 0
 } catch {
