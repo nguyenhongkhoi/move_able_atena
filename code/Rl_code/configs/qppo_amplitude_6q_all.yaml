@@ -1,0 +1,8 @@
+_base_: qppo_amplitude_mlp.yaml
+
+algo: qppo_amplitude_6q_all
+
+network:
+  amplitude:
+    n_qubits: 6
+    readout: z_zz_all

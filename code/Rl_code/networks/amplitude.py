@@ -1,4 +1,4 @@
-"""Mã hóa biên độ, mạch biến phân và phép đo ZZ theo vòng cho actor hybrid."""
+"""Mã hóa biên độ, mạch biến phân và phép đo Z/ZZ cho actor hybrid."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -20,7 +20,7 @@ def _encode(encoder: nn.Linear, obs: torch.Tensor) -> torch.Tensor:
 
 
 class FrozenAmplitudeFeatures(nn.Module):
-    """Cùng đặc trưng ZZ, tính bằng dạng toàn phương thực khi mạch đã cố định."""
+    """Cùng các đặc trưng đo, tính bằng dạng toàn phương thực khi mạch đã cố định."""
 
     def __init__(self, encoder: nn.Linear, observables: torch.Tensor) -> None:
         super().__init__()

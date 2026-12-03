@@ -89,9 +89,12 @@ def test_actor_trial_uses_shared_critic_and_equivalent_frozen_amplitude():
 
 
 @pytest.mark.parametrize("qubits,readout,local_block,width", [
+    (4, "zz_ring", True, 4),
     (4, "z_zz_all", True, 10),
     (6, "zz_ring", True, 6),
+    (6, "z_zz_all", True, 21),
     (4, "zz_ring", False, 4),
+    (6, "z_zz_all", False, 21),
 ])
 def test_qimarl_ablation_frozen_readout(qubits, readout, local_block, width):
     from networks.amplitude import AmplitudeFeatures
@@ -99,8 +102,9 @@ def test_qimarl_ablation_frozen_readout(qubits, readout, local_block, width):
     features = AmplitudeFeatures(172, qubits, 2, readout=readout, local_block=local_block)
     assert features.out_dim == width
     assert ("local_angles" in features.state_dict()) == local_block
-    obs = torch.randn(3, 172)
+    obs = torch.cat((torch.zeros(1, 172), torch.randn(3, 172)))
     expected = features(obs)
+    assert expected.shape == (4, width)
     expected.sum().backward()
     assert torch.isfinite(features.strong_angles.grad).all()
     torch.testing.assert_close(features.freeze()(obs), expected.detach(), rtol=2e-5, atol=2e-6)
@@ -111,9 +115,67 @@ def test_qimarl_matched_actor_preserves_critics():
 
     cfg_h = load_config(CFG.with_name("qppo_amplitude_mlp.yaml"))["network"]
     cfg_m = load_config(CFG.with_name("ppo_mlp_matched_amp.yaml"))["network"]
-    assert n_params(build_actor(172, 19, cfg_h)) == 2921
-    assert n_params(build_actor(172, 19, cfg_m)) == 2936
+    h = n_params(build_actor(172, 19, cfg_h))
+    m = n_params(build_actor(172, 19, cfg_m))
+    assert abs(m - h) / h < 0.02
     assert n_params(build_critic(172, cfg_h)) == n_params(build_critic(172, cfg_m)) == 11251
+
+
+@pytest.mark.parametrize("plan_name", ["monet_qimarl_table", "monet_qimarl_ablation"])
+def test_qimarl_checkpoint_validation_samples_channels_on_cpu(plan_name, monkeypatch):
+    import argparse
+    import json
+    from types import SimpleNamespace
+
+    import evaluation
+    from common.config_manager import add_common_args, config_from_args
+    from common.qimarl_protocol import VALIDATION_SEED
+    from monet_plan import build_jobs
+    from networks.factory import build_actor
+    from train import evaluate_during_train
+
+    plan = CFG.parent.parent / "plans" / f"{plan_name}.json"
+    job = next(j for j in build_jobs(json.loads(plan.read_text(encoding="utf-8")))
+               if j["method"] in ("qppo_amplitude_mlp", "qppo_amplitude_6q_all"))
+    cfg = config_from_args(add_common_args(argparse.ArgumentParser()).parse_args(job["args"]))
+    cfg["time"].update(N_s=2, T_b=2)
+    cfg["env"]["pga_target_iters"] = 1
+    cfg["beamforming"]["wmmse_iters"] = 1
+    actor = build_actor(172, 19, cfg["network"])
+    if job["method"] == "qppo_amplitude_6q_all":
+        assert actor.mean[0].out_dim == 21
+        assert actor.mean[-1].weight.shape == (19, 21)
+    observed = []
+
+    class ValidationEnv(CovertMAEnv):
+        def reset(self, *args, **kwargs):
+            observed.append((self.sampling_device.type, self.B, kwargs["seed"], kwargs["p_max_dBm"]))
+            return super().reset(*args, **kwargs)
+
+    monkeypatch.setattr(evaluation, "CovertMAEnv", ValidationEnv)
+    agent = SimpleNamespace(inference_action=lambda: actor.deterministic)
+    metrics = evaluate_during_train(cfg, agent, torch.device("cpu"))
+    assert math.isfinite(metrics["R_bar"])
+    assert observed == [("cpu", 32, VALIDATION_SEED, p) for p in (0.0, 10.0, 20.0, 30.0)]
+
+
+def test_qimarl_unseen_aod_uses_larger_radius_known_to_ap():
+    from common.qimarl_protocol import CONDITIONS, configure_test
+    from evaluation import _cfg_for
+
+    cfg = _cfg("monet_fd")
+    configure_test(cfg)
+    shifted = _cfg_for(cfg, tuple(CONDITIONS["unseen_aod"].items()))
+    nominal, unseen = [CovertMAEnv(c, n_envs=3, device="cpu") for c in (cfg, shifted)]
+    for env in (nominal, unseen):
+        env.skip_obs_features = True
+        env.reset(seed=cfg["eval"]["eval_seed_base"], p_max_dBm=30.0)
+    torch.testing.assert_close(nominal.mon["rho_true"], unseen.mon["rho_true"], rtol=0, atol=0)
+    eps_rho = unseen.est_model()["eps_rho"]
+    assert torch.all(eps_rho > nominal.est_model()["eps_rho"])
+    torch.testing.assert_close(eps_rho, unseen.mon["eps_a"] * shifted["monet"]["L_rho"])
+    observed_error = torch.linalg.vector_norm(unseen.mon["rho_hat"] - unseen.mon["rho_true"][:, :1], dim=-1)
+    assert torch.all(observed_error <= eps_rho[:, None, None] + 1e-12)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

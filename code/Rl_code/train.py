@@ -47,6 +47,7 @@ def evaluate_during_train(cfg, agent, device) -> dict:
     pol = NetPolicy(agent.inference_action())
     n = int(cfg["eval"].get("n_eval_ep_during_train", 32))
     val_seed = cfg["eval"].get("validation_seed_base")
+    # evaluate_point dùng eval.channel_sampling của cùng config khi tạo môi trường validation.
     ms = [evaluate_point(cfg, pol, p, m, n, device, seed_base=val_seed, timing=False)
           for p, m in train_eval_points(cfg)]
     keys = ("R_bar", "R_bar_std", "R_bar_raw", "viol_rate", "dep_min", "chi_mean", "margin_dB")

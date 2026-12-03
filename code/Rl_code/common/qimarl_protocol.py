@@ -15,7 +15,7 @@ BASE_CONDITION = {
 CONDITIONS = {
     "nominal": {},
     "unseen_pj": {"monet.P_J_dBm": 35.0},
-    # Đổi cả c_a để nhánh CRB không cắt bán kính xuống mức train như cũ.
+    # AP dùng đúng bán kính lớn hơn từ eps_a_max và c_a khi lập quan sát và ràng buộc robust.
     "unseen_aod": {"monet.eps_a_max": 0.05, "monet.c_a": 0.10},
     "fast_jam": {"monet.data_fading_corr": 0.8},
 }

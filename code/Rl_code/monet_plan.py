@@ -46,6 +46,8 @@ ALGOS: dict[str, dict] = {
     "qppo_hybrid": dict(script=f"{RL}/train.py", args=["--config", f"{RL}/configs/qppo_hybrid.yaml"], learned=True, cost=8),
     "qppo_amplitude_mlp": dict(script=f"{RL}/train.py",
                                args=["--config", f"{RL}/configs/qppo_amplitude_mlp.yaml"], learned=True, cost=8),
+    "qppo_amplitude_6q_all": dict(script=f"{RL}/train.py",
+                                  args=["--config", f"{RL}/configs/qppo_amplitude_6q_all.yaml"], learned=True, cost=8),
     "ppo_mlp_matched_amp": dict(script=f"{RL}/train.py",
                                 args=["--config", f"{RL}/configs/ppo_mlp_matched_amp.yaml"], learned=True, cost=8),
     "ppo_fourier_mlp": dict(script=f"{RL}/train.py",

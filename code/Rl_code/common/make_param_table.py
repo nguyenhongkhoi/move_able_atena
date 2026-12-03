@@ -27,7 +27,7 @@ MODELS = {
 CASE_LABELS = {
     "nominal": "Chuẩn",
     "unseen_pj": "Ngoài train: P_J = 35 dBm",
-    "unseen_aod": "Ngoài train: sai số AoD lớn",
+    "unseen_aod": "Ngoài train: sai số AoD lớn, AP biết cận",
     "fast_jam": "Ngoài train: jam_corr = 0.8",
 }
 
