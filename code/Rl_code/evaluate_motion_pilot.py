@@ -32,6 +32,7 @@ class HoldMotion:
 class FixedBeamDirection:
     needs_obs = False
     use_previous_beam = True
+    shared_gradient_scale = False
 
     def __init__(self, sizes: list[float]) -> None:
         self.sizes = sizes
@@ -41,21 +42,33 @@ class FixedBeamDirection:
         W, _ = env.chi_rescale(reference, est, torch.full_like(env.p_max, env.p_th))
         return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
 
+    def direction_at(self, env, center, reference):
+        with torch.enable_grad():
+            positions = center.detach().requires_grad_(True)
+            score = self.score(env, positions, reference)
+            grad, = torch.autograd.grad(score.sum(), positions)
+        direction = torch.nan_to_num(grad, nan=0.0, posinf=0.0, neginf=0.0)
+        scale = torch.linalg.vector_norm(direction, dim=-1, keepdim=True)
+        if self.shared_gradient_scale:
+            scale = scale.amax(dim=-2, keepdim=True)
+        return direction / scale.clamp_min(1e-12), score.detach()
+
+    def trials(self, env, center, direction, reference):
+        for size in self.sizes:
+            target = center + min(float(size), env.dmax) * direction
+            placed, eta, rep = movement(env, target)
+            yield target, placed, eta * self.score(env, placed, reference) - env.rho_rep * rep
+
+    def candidates(self, env, direction, reference):
+        yield from self.trials(env, env.T, direction, reference)
+
     def act(self, env, _obs) -> dict:
         if self.use_previous_beam and env.t == 0:
             return {"T_raw": None}
         reference = scale_to_power(env.W_prev.detach(), env.p_max) if self.use_previous_beam else None
-        with torch.enable_grad():
-            positions = env.T.detach().requires_grad_(True)
-            hold = self.score(env, positions, reference)
-            grad, = torch.autograd.grad(hold.sum(), positions)
-        direction = torch.nan_to_num(grad, nan=0.0, posinf=0.0, neginf=0.0)
-        direction = direction / torch.linalg.vector_norm(direction, dim=-1, keepdim=True).clamp_min(1e-12)
+        direction, hold = self.direction_at(env, env.T, reference)
         best_score, best_target = hold.detach(), env.T
-        for size in self.sizes:
-            target = env.T + min(float(size), env.dmax) * direction
-            placed, eta, rep = movement(env, target)
-            estimate = eta * self.score(env, placed, reference) - env.rho_rep * rep
+        for target, _, estimate in self.candidates(env, direction, reference):
             better = estimate > best_score
             best_score = torch.where(better, estimate, best_score)
             best_target = torch.where(better[:, None, None], target, best_target)
@@ -68,6 +81,26 @@ class FreshBeamDirection(FixedBeamDirection):
     def score(self, env, positions, _reference):
         est, W = beam_at(env, positions)
         return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
+
+
+class RelativeGradientMotion(FreshBeamDirection):
+    shared_gradient_scale = True
+
+
+class TwoVirtualStepsMotion(FreshBeamDirection):
+    def candidates(self, env, direction, reference):
+        first_steps = self.trials(env, env.T, direction, reference)
+        first_target, waypoint, waypoint_score = next(first_steps)
+        yield first_target, waypoint, waypoint_score
+        for target, placed, estimate in first_steps:
+            better = estimate > waypoint_score
+            waypoint = torch.where(better[:, None, None], placed, waypoint)
+            waypoint_score = torch.where(better, estimate, waypoint_score)
+            yield target, placed, estimate
+
+        # The waypoint is virtual. The final repair and movement cost still use env.T.
+        direction, _ = self.direction_at(env, waypoint, reference)
+        yield from self.trials(env, waypoint, direction, reference)
 
 
 def main() -> None:
