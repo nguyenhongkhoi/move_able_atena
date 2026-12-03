@@ -1,0 +1,11 @@
+_base_: monet_motion_guidance.yaml
+algo: motion_probe_diagnostic
+trainer: none
+motion_probe:
+  episodes: 32
+  slots_per_episode: 12
+  small_steps: [0.002, 0.005, 0.01]
+  original_steps: [0.02, 0.05]
+  gain_epsilon: 0.0001
+runtime:
+  results_root: results_monet_motion_probe

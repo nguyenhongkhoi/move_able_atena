@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Commit,
     [Parameter(Mandatory=$true)][string]$Checkpoint,
-    [switch]$Guidance
+    [switch]$Guidance,
+    [switch]$Probe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,7 +42,7 @@ try {
     $Checkpoint = (Resolve-Path -LiteralPath $Checkpoint).Path
     if (-not (Test-Path -LiteralPath $Checkpoint -PathType Leaf)) { throw 'Missing frozen beamformer' }
     $process = Get-Process -Id $PID
-    $threads = if ($Guidance) { 25 } else { 16 }
+    $threads = if ($Guidance -or $Probe) { 25 } else { 16 }
     $mask = (1L -shl $threads) - 1L
     $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
@@ -53,6 +54,14 @@ try {
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    if ($Probe) {
+        $probeArgs = @('-u','code/Rl_code/evaluate_motion_probe.py','--device','cuda:0','--seed','0',
+                       '--set',"env.frozen_beamformer_checkpoint=$Checkpoint")
+        Invoke-Stage 'smoke_probe' ($probeArgs + @('--smoke_test','--set','runtime.results_root=results_smoke'))
+        Invoke-Stage 'probe' $probeArgs
+        Write-Status 'ALL_DONE'
+        exit 0
+    }
     $config = 'code/Rl_code/configs/monet_ppo_motion_pilot.yaml'
     $algoDir = 'ppo_antenna_motion_pilot_ma'
     $resultRoot = 'results_monet_motion_pilot'
