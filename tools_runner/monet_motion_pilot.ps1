@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Commit,
     [Parameter(Mandatory=$true)][string]$Checkpoint,
     [switch]$Guidance,
-    [switch]$Probe
+    [switch]$Probe,
+    [switch]$Rollout
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,7 +43,7 @@ try {
     $Checkpoint = (Resolve-Path -LiteralPath $Checkpoint).Path
     if (-not (Test-Path -LiteralPath $Checkpoint -PathType Leaf)) { throw 'Missing frozen beamformer' }
     $process = Get-Process -Id $PID
-    $threads = if ($Guidance -or $Probe) { 25 } else { 16 }
+    $threads = if ($Rollout) { [Environment]::ProcessorCount } elseif ($Guidance -or $Probe) { 25 } else { 16 }
     $mask = (1L -shl $threads) - 1L
     $process.ProcessorAffinity = [IntPtr]$mask
     $process.PriorityClass = 'BelowNormal'
@@ -54,6 +55,14 @@ try {
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    if ($Rollout) {
+        $rolloutArgs = @('-u','code/Rl_code/evaluate_motion_rollout.py','--device','cuda:0','--seed','0',
+                         '--set',"env.frozen_beamformer_checkpoint=$Checkpoint")
+        Invoke-Stage 'smoke_rollout' ($rolloutArgs + @('--smoke_test','--set','runtime.results_root=results_smoke'))
+        Invoke-Stage 'rollout' $rolloutArgs
+        Write-Status 'ALL_DONE'
+        exit 0
+    }
     if ($Probe) {
         $probeArgs = @('-u','code/Rl_code/evaluate_motion_probe.py','--device','cuda:0','--seed','0',
                        '--set',"env.frozen_beamformer_checkpoint=$Checkpoint")

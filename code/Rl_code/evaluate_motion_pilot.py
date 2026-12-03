@@ -16,7 +16,7 @@ from common.seed import resolve_device
 from envs.beamforming import scale_to_power, sinr
 from evaluate import load_policy
 from evaluation import evaluate_point
-from warmup_motion import movement
+from warmup_motion import beam_at, movement
 
 sys.path.append(str(BASELINE_DIR))
 from gs_full.policy import GSFullPolicy  # noqa: E402
@@ -31,6 +31,7 @@ class HoldMotion:
 
 class FixedBeamDirection:
     needs_obs = False
+    use_previous_beam = True
 
     def __init__(self, sizes: list[float]) -> None:
         self.sizes = sizes
@@ -41,9 +42,9 @@ class FixedBeamDirection:
         return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
 
     def act(self, env, _obs) -> dict:
-        if env.t == 0:
+        if self.use_previous_beam and env.t == 0:
             return {"T_raw": None}
-        reference = scale_to_power(env.W_prev.detach(), env.p_max)
+        reference = scale_to_power(env.W_prev.detach(), env.p_max) if self.use_previous_beam else None
         with torch.enable_grad():
             positions = env.T.detach().requires_grad_(True)
             hold = self.score(env, positions, reference)
@@ -59,6 +60,14 @@ class FixedBeamDirection:
             best_score = torch.where(better, estimate, best_score)
             best_target = torch.where(better[:, None, None], target, best_target)
         return {"T_raw": best_target}
+
+
+class FreshBeamDirection(FixedBeamDirection):
+    use_previous_beam = False
+
+    def score(self, env, positions, _reference):
+        est, W = beam_at(env, positions)
+        return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
 
 
 def main() -> None:

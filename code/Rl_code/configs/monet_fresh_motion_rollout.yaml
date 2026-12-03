@@ -1,0 +1,7 @@
+_base_: monet_motion_guidance.yaml
+algo: fresh_beam_motion_rollout
+trainer: none
+eval:
+  robust_diagnostics: true
+runtime:
+  results_root: results_monet_fresh_motion_rollout
