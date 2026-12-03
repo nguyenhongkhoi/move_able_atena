@@ -21,6 +21,6 @@
     "power.summary_p_max_dBm": 30,
     "monet.P_J_dBm": 20
   },
-  "algos": ["qppo_amplitude_pga3_w8", "qppo_amplitude_pga1_w3"],
+  "algos": ["qppo_amplitude_pga3_w8"],
   "machines": {"s5060": 1}
 }

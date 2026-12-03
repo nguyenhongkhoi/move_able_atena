@@ -83,7 +83,6 @@ for name, override in (
     ("qppo_amplitude_6q", {"network.amplitude.n_qubits": 6}),
     ("qppo_amplitude_no_local", {"network.amplitude.local_block": False}),
     ("qppo_amplitude_pga3_w8", {"env.pga_target_iters": 3, "beamforming.wmmse_iters": 8}),
-    ("qppo_amplitude_pga1_w3", {"env.pga_target_iters": 1, "beamforming.wmmse_iters": 3}),
 ):
     ALGOS[name] = {**ALGOS["qppo_amplitude_mlp"], "set": {"algo": name, **override}}
 
