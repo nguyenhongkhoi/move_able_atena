@@ -116,8 +116,12 @@ class CovertMAEnv:
         self.t = 0
         # đo thời gian phía AP (beamforming + rescaling) khi đánh giá -> inference_time_ms
         self.timing = False
+        self.profile_stages = False
         self.record_unscaled_rate = False
         self.last_bf_time = 0.0
+        self.last_pga_target_time = 0.0
+        self.last_wmmse_time = 0.0
+        self.last_chi_time = 0.0
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
@@ -582,13 +586,21 @@ class CovertMAEnv:
         a_mu_t = torch.zeros(B, dtype=torch.float64, device=dev) if a_mu is None else a_mu.to(torch.float64)
         mu_w = self.mu_mmse(est, a_mu_t)
         mode = bf_mode or self.itf["bf_mode"]
+        self.last_wmmse_time = 0.0
         if W_fixed is not None:
             W0 = project_power(W_fixed.to(torch.complex128), self.p_max)
         elif W_raw is not None:
             W0 = project_power(W_raw.to(torch.complex128), self.p_max)
         elif mode == "wmmse":
+            mu_rel = self.mu_rel(a_mu_t)
+            if self.profile_stages:
+                self._sync()
+                t_wmmse = time.perf_counter()
             W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
-                       self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
+                       self.wmmse_iters, self.bisection_steps, mu_rel=mu_rel)
+            if self.profile_stages:
+                self._sync()
+                self.last_wmmse_time = time.perf_counter() - t_wmmse
         elif mode == "mmse":
             W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
         else:
@@ -598,8 +610,15 @@ class CovertMAEnv:
         m_db = torch.zeros(B, dtype=torch.float64, device=dev) if margin_db is None else margin_db.to(torch.float64)
         p_eff = self.p_th * 10.0 ** (-m_db / 10.0)
         do_rescale = self.itf["rescale"] if rescale is None else rescale
+        self.last_chi_time = 0.0
         if do_rescale:
+            if self.profile_stages:
+                self._sync()
+                t_chi = time.perf_counter()
             W, chi = self.chi_rescale(W0, est, p_eff)
+            if self.profile_stages:
+                self._sync()
+                self.last_chi_time = time.perf_counter() - t_chi
         else:
             W, chi = W0, torch.ones(B, dtype=torch.float64, device=dev)
         if self.timing:
@@ -712,6 +731,7 @@ class CovertMAEnv:
             if self.timing:
                 self._sync()
                 self.last_grad_time = time.perf_counter() - t_g0
+        self.last_pga_target_time = self.last_grad_time if need_tgt else 0.0
         self._gdir = um[0] if (um is not None and need_dir) else None
         self._tpga = pt["T_target"] if (pt is not None and self.itf["pos_action"] == "pga_guided") else None
         if self.itf["obs_mode"] != "hung" and self.obs_grad:

@@ -63,6 +63,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     env = CovertMAEnv(cfg, n_envs=B, device=device, seed=0,
                       sampling_device="cpu" if sampling == "cpu" else None)
     env.timing = timing
+    env.profile_stages = timing and bool(ev.get("profile_stages", False))
     robust_diagnostics = bool(ev.get("robust_diagnostics", False))
     env.record_unscaled_rate = robust_diagnostics
     # baseline không đọc obs (PGA, BSUM, FPA-WMMSE): không tính gradient/đích PGA trong state
@@ -80,6 +81,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         if j == -n_warm or j == 0:                               # (khởi tạo lại) mọi bộ cộng dồn
             t_start = time.perf_counter()
             pol_time, bf_time, n_inst_steps = 0.0, 0.0, 0
+            pga_time, wmmse_time, chi_time = 0.0, 0.0, 0.0
             ep_R, ep_Rraw = [], []
             chi_samples = []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
@@ -94,6 +96,10 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         accR = torch.zeros(B, dtype=torch.float64, device=device)
         accRraw = torch.zeros(B, dtype=torch.float64, device=device)
         for _ in range(env.N_s):
+            if env.profile_stages:
+                # Đích PGA của slot này đã được tính khi tạo observation hiện tại.
+                pga_time += env.last_pga_target_time
+                current_grad_time = env.last_grad_time
             if timing:
                 _sync(device)
             t0 = time.perf_counter()
@@ -107,7 +113,13 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
                     obs, r, c, done, info = env.step_controls(**ctrl)
                 else:
                     obs, r, c, done, info = env.step(ctrl)
-            bf_time += env.last_bf_time if timing else 0.0
+            if env.profile_stages:
+                # Thay thời gian gradient của observation kế tiếp bằng gradient vừa dùng.
+                bf_time += (env.last_bf_time - env.last_grad_time) + current_grad_time
+                wmmse_time += env.last_wmmse_time
+                chi_time += env.last_chi_time
+            elif timing:
+                bf_time += env.last_bf_time
             n_inst_steps += B
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
@@ -157,6 +169,11 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
+    if env.profile_stages:
+        ms_per_slot = 1000.0 / max(1, n_inst_steps)
+        out.update(pga_target_time_ms=ms_per_slot * pga_time,
+                   wmmse_time_ms=ms_per_slot * wmmse_time,
+                   chi_time_ms=ms_per_slot * chi_time)
     if robust_diagnostics:
         chi = torch.cat(chi_samples)
         contracted = chi[chi < 1.0 - 1e-9]
