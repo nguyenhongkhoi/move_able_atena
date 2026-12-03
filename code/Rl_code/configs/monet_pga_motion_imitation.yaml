@@ -1,0 +1,24 @@
+_base_: monet_motion_guidance.yaml
+algo: bc_pga_antenna_motion
+trainer: none
+env:
+  # Use the full action box so the actor can represent every PGA displacement.
+  motion_step_scale: 1.0
+eval:
+  final_sweeps: [p_max]
+  robust_diagnostics: true
+bc:
+  algo: bc_pga_antenna_motion
+  rounds: 4
+  rollouts_per_round: 4
+  epochs: 30
+  batch_size: 4096
+  lr: 0.001
+  student_noise: 0.0
+  teacher_deadzone: 0.1
+  eval_points_dBm: [30]
+  label_holdout_seed: 90000
+  solver_free_inference: true
+  measure_cpu_slot: true
+runtime:
+  results_root: results_monet_pga_motion_imitation

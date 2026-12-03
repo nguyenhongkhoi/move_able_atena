@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Checkpoint,
     [switch]$Guidance,
     [switch]$Probe,
-    [switch]$Rollout
+    [switch]$Rollout,
+    [switch]$Imitation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +56,17 @@ try {
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=$mask THREADS=$threads"
+    if ($Imitation) {
+        $imitationArgs = @('-u','code/Rl_code/bc_pretrain.py','--config','code/Rl_code/configs/monet_pga_motion_imitation.yaml',
+                           '--experiment','monet_fd','--device','cuda:0','--seed','0',
+                           '--set',"env.frozen_beamformer_checkpoint=$Checkpoint",'--set','eval.final_sweeps=[p_max]',
+                           '--set','power.p_max_eval_dBm=[30]','--set','power.p_max_train_dBm=[30,30]',
+                           '--set','monet.P_J_dBm=20','--set','monet.P_J_train_dBm=null')
+        Invoke-Stage 'smoke_imitation' ($imitationArgs + @('--smoke_test','--set','runtime.results_root=results_smoke'))
+        Invoke-Stage 'imitation' ($imitationArgs + @('--set','runtime.results_root=results_monet_pga_motion_imitation'))
+        Write-Status 'ALL_DONE'
+        exit 0
+    }
     if ($Rollout) {
         $rolloutArgs = @('-u','code/Rl_code/evaluate_motion_rollout.py','--device','cuda:0','--seed','0',
                          '--set',"env.frozen_beamformer_checkpoint=$Checkpoint")
