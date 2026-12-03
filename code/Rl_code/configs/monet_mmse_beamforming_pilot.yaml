@@ -1,0 +1,11 @@
+_base_: monet_beamforming_pilot.yaml
+algo: neural_mmse_beamforming_pilot
+beam_pilot:
+  mmse_anchor: true
+  max_updates: 24000
+  monitor_every: 6000
+  monitor_episodes: 32
+  monitor_seed: 190000
+  timing_episodes: 10
+runtime:
+  results_root: results_monet_mmse_beamforming_pilot

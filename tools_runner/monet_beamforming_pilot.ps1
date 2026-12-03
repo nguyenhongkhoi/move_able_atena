@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory=$true)][string]$Commit
+    [Parameter(Mandatory=$true)][string]$Commit,
+    [string]$Config = 'code/Rl_code/configs/monet_beamforming_pilot.yaml'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,8 +43,7 @@ try {
     $env:TEMP = (New-Item -ItemType Directory -Path '.tmp' -Force).FullName
     $env:TMP = $env:TEMP
     Write-Status "LAUNCH PID=$PID COMMIT=$head AFFINITY=65535 THREADS=16"
-    $common = @('-u','code/Rl_code/beamforming_pilot.py','--config',
-                'code/Rl_code/configs/monet_beamforming_pilot.yaml',
+    $common = @('-u','code/Rl_code/beamforming_pilot.py','--config',$Config,
                 '--experiment','monet_fd','--seed','0','--device','cuda:0')
     Invoke-Stage 'smoke' ($common + @('--smoke_test','--set','runtime.results_root=results_smoke'))
     Invoke-Stage 'full' $common

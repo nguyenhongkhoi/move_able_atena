@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import fields
+from typing import Callable
 
 import torch
 
@@ -558,12 +559,14 @@ class CovertMAEnv:
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
                       a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
                       rescale: bool | None = None, bf_mode: str | None = None,
-                      W_fixed: torch.Tensor | None = None):
+                      W_fixed: torch.Tensor | None = None,
+                      beamformer: Callable[[dict], torch.Tensor] | None = None):
         """Thực hiện một slot với điều khiển tường minh.
 
         - T_raw: vị trí thô mong muốn [B,N,2] (None = giữ nguyên); luôn đi qua chiếu + Δmax + repair.
         - W_raw: beamformer từ action (bf_mode raw) -> chỉ chiếu (C1).
         - W_fixed: beamformer do baseline tự tính (vd PDA) -> chiếu (C1).
+        - beamformer: tính W từ kênh ước lượng tại vị trí đã chiếu, dùng lại cùng mô hình kênh cho chi.
         - a_mu: [-1,1] -> mu_w (mặc định 0 -> mu_ref); margin_db: [0, m_max] (mặc định 0).
         - rescale: None -> theo interface.
         """
@@ -591,6 +594,8 @@ class CovertMAEnv:
             W0 = project_power(W_fixed.to(torch.complex128), self.p_max)
         elif W_raw is not None:
             W0 = project_power(W_raw.to(torch.complex128), self.p_max)
+        elif beamformer is not None:
+            W0 = project_power(beamformer(est).to(torch.complex128), self.p_max)
         elif mode == "wmmse":
             W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
                        self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
