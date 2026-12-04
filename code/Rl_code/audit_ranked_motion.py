@@ -18,9 +18,9 @@ from study_motion_ranked_joint import (MotionPolicy, MotionCandidates, Candidate
 
 
 class TimedMenu(MotionCandidates):
-    def propose(self, env):
+    def propose(self, env, gradient=None):
         start = time.perf_counter()
-        result = super().propose(env)
+        result = super().propose(env, gradient)
         self.propose_ms = 1000 * (time.perf_counter() - start)
         return result
 

@@ -31,11 +31,14 @@ class MotionCandidates(FreshBeamDirection):
     def __init__(self) -> None:
         super().__init__([0.02, 0.05, 0.10])
 
-    def propose(self, env: CovertMAEnv) -> list[torch.Tensor]:
+    def position_gradient(self, env: CovertMAEnv) -> torch.Tensor:
         with torch.enable_grad():
             positions = env.T.detach().requires_grad_(True)
             (grad,) = torch.autograd.grad(self.score(env, positions, None).sum(), positions)
-        grad = torch.nan_to_num(grad, nan=0.0, posinf=0.0, neginf=0.0)
+        return torch.nan_to_num(grad, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def propose(self, env: CovertMAEnv, gradient: torch.Tensor | None = None) -> list[torch.Tensor]:
+        grad = self.position_gradient(env) if gradient is None else gradient
         magnitude = torch.linalg.vector_norm(grad, dim=-1, keepdim=True)
         unit = grad / magnitude.clamp_min(1e-12)
         relative = grad / magnitude.amax(dim=1, keepdim=True).clamp_min(1e-12)
