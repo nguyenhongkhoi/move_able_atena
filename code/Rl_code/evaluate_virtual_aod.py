@@ -14,6 +14,7 @@ from common.paths import BASELINE_DIR
 from common.seed import resolve_device
 from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
 from envs import CovertMAEnv
+from envs.beamforming import project_power, sinr, wmmse
 from evaluate import load_policy
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import FourierCachePolicy
@@ -30,6 +31,10 @@ from fpa_wmmse.policy import FPAWMMSEPolicy
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
 PHYSICS_METHODS = ("physics", "mlp_physics")
+FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
+PGA_METHODS = ("pga_wmmse", "pga_frozen")
+ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
+FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3")
 SOLVER_METHODS = ("mao_ma_pda", "fpa_wmmse")
 ADDED_BASELINES = ("hung_ppo", "hung_td3", *SOLVER_METHODS)
@@ -72,11 +77,12 @@ def make_environment(args, method, mu, device):
             cfg["time"]["keep_positions"] = False
             cfg["eval"].update(eval_seed_base=args.seed_base, eval_batch=20,
                                tune_seed_offset=1_000_000, n_tune_ep=args.tune_episodes)
-    elif method == "pga_wmmse":
+    elif method in PGA_METHODS:
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
-            "pos_action": "pga_guided", "bf_mode": "wmmse", "use_margin": False,
+            "pos_action": "pga_guided", "bf_mode": "learned" if method == "pga_frozen" else "wmmse",
+            "use_margin": False,
         })
-    else:
+    if method not in (*CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse"):
         cfg["env"]["frozen_beamformer_checkpoint"] = str(
             (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
@@ -103,11 +109,26 @@ def check_pairing(args, device):
     print("PAIRING PASS: the true channels, gain errors and jam are identical", flush=True)
 
 
+def warm_beamformer_once(env, est):
+    """Score the frozen beam and one WMMSE update using AP estimates."""
+    base = project_power(env.frozen_beamformer(env, est), env.p_max)
+    a_mu = torch.zeros_like(env.p_max)
+    updated = wmmse(est["H"], est["Sigma_k"], est["G0"], env.mu_mmse(est, a_mu), env.p_max,
+                    n_iter=1, bisection_steps=env.bisection_steps, W_init=base, mu_rel=env.mu_rel(a_mu))
+    p_eff = torch.full_like(env.p_max, env.p_th)
+    base_scaled, _ = env.chi_rescale(base, est, p_eff)
+    updated_scaled, _ = env.chi_rescale(updated, est, p_eff)
+    rate_base = torch.log2(1. + sinr(est["Hc"], base_scaled)).sum(-1)
+    rate_updated = torch.log2(1. + sinr(est["Hc"], updated_scaled)).sum(-1)
+    use_updated = rate_updated > rate_base
+    return torch.where(use_updated[:, None, None], updated, base), use_updated
+
+
 @torch.no_grad()
 def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
     point = "nominal" if mu is None else f"{mu:.2f}"
-    env_step_policy = method in ("pga_wmmse", *CHECKPOINT_METHODS)
+    env_step_policy = method in (*PGA_METHODS, *CHECKPOINT_METHODS)
     if method in CHECKPOINT_METHODS:
         policy = load_policy(cfg, args.ppo_run, args.ppo_checkpoint, device)
     elif method in SOLVER_METHODS:
@@ -117,11 +138,11 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         if method == "fpa_wmmse":
             policy.tune(cfg, {"p_max_dBm": 30., "mu_a": 0.}, device)
             cfg["fpa_wmmse"]["selected_a_mu"] = policy.a_mu
-    elif method == "pga_wmmse":
+    elif method in PGA_METHODS:
         policy = GSFullPolicy(cfg, device)
     else:
         policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
@@ -134,14 +155,19 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         del reference
         print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
     checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, "pga_wmmse"):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *PGA_METHODS, *FOURIER_BEAM_VARIANTS):
         cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
                                       checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base)
-        if method in PHYSICS_METHODS:
+        if method in (*PHYSICS_METHODS, *ZERO_AOD_VARIANTS):
             cfg["reproducibility"]["frozen_common_checkpoint"] = "monet/fourier_cache_exact_2026-12-04"
-            cfg["reproducibility"]["selector_train_seed_base"] = 238000 + args.train_seed * 1000
-            cfg["reproducibility"]["proposer"] = "fourier" if method == "physics" else "mlp"
             cfg["env"].pop("frozen_beamformer_checkpoint", None)
+        if method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
+            cfg["reproducibility"]["selector_train_seed_base"] = 238000 + args.train_seed * 1000
+            cfg["reproducibility"]["proposer"] = "mlp" if method == "mlp_physics" else "fourier"
+        if method == "physics_warm1":
+            cfg["reproducibility"]["warm_wmmse_iters"] = 1
+        elif method == "physics_wmmse":
+            cfg["reproducibility"]["execution_beamformer"] = "wmmse"
         save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
@@ -152,6 +178,15 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     totals = torch.zeros((n_slots, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
     rows = []
     columns = (*EPISODE_COLUMNS, "mean_raw_sum_rate")
+    accepted = None
+
+    def beamformer(est):
+        nonlocal accepted
+        beam, accepted = warm_beamformer_once(env, est)
+        return beam
+
+    if method == "physics_warm1":
+        columns += ("warm_accept_frac",)
     for batch in range(-int(timing), args.episodes // args.batch):
         seed = args.seed_base + batch
         if hasattr(policy, "reset_episode"):
@@ -165,7 +200,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             if env_step_policy or method in SOLVER_METHODS:
                 action = policy.act(env, obs)
             else:
-                if method in PHYSICS_METHODS:
+                if method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
                     action, changed = rank_action(env, policy, obs, ranker, "physics")
                 else:
                     action = policy.act(env, obs)["T_raw"]
@@ -174,6 +209,10 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 obs, _, _, _, info = env.step(action)
             elif method in SOLVER_METHODS:
                 obs, _, _, _, info = env.step_controls(**action)
+            elif method == "physics_wmmse":
+                obs, _, _, _, info = env.step_controls(T_raw=action, bf_mode="wmmse")
+            elif method == "physics_warm1":
+                obs, _, _, _, info = env.step_controls(T_raw=action, beamformer=beamformer)
             else:
                 obs, _, _, _, info = env.step_controls(T_raw=action)
             if batch < 0:
@@ -181,8 +220,11 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             if timing:
                 durations.append(1000. * (obs_time + elapsed + env.last_ap_step_time))
             totals[slot] += sum_rates_across_episodes(info)
-            metrics += torch.stack((info["R_sum_covert"], info["viol"].double(), info["chi"],
-                                    info["eta_mov"], changed.double(), info["R_sum"]), dim=1)
+            measured = (info["R_sum_covert"], info["viol"].double(), info["chi"], info["eta_mov"],
+                        changed.double(), info["R_sum"])
+            if method == "physics_warm1":
+                measured += (accepted.double(),)
+            metrics += torch.stack(measured, dim=1)
         if batch < 0:
             continue
         if not metrics.isfinite().all():
@@ -220,17 +262,19 @@ def run_group(args):
     if args.check_pairing:
         check_pairing(args, device)
     rankers = {}
-    for method, path in (("physics", args.rankers), ("mlp_physics", args.mlp_rankers)):
-        if method in args.methods:
+    for methods, path in ((FOURIER_PHYSICS_METHODS, args.rankers), (("mlp_physics",), args.mlp_rankers)):
+        requested = set(methods).intersection(args.methods)
+        if requested:
             saved = torch.load(path, map_location=device, weights_only=True)
             ranker = make_ranker(saved["input_dim"]).to(device).eval()
             ranker.load_state_dict(saved["models"]["physics"])
-            rankers[method] = ranker
+            rankers.update(dict.fromkeys(requested, ranker))
     proposers = {}
     if "mlp_physics" in args.methods:
         proposers["mlp_physics"] = load_mlp_proposer(args.mlp_proposer, device)
-    if "physics" in args.methods and args.fourier_proposer:
-        proposers["physics"] = load_mask_proposer(args.fourier_proposer, device, "fourier")
+    if set(FOURIER_PHYSICS_METHODS).intersection(args.methods) and args.fourier_proposer:
+        proposer = load_mask_proposer(args.fourier_proposer, device, "fourier")
+        proposers.update(dict.fromkeys(FOURIER_PHYSICS_METHODS, proposer))
     if args.nominal:
         args.mu = (None,)
     summaries, episodes, by_slot = [], [], []
@@ -244,6 +288,18 @@ def run_group(args):
             write_csv(args.out / "summary.csv", summaries)
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
+    if set(ZERO_AOD_VARIANTS).intersection(args.methods):
+        histories = {}
+        for row in episodes:
+            key = (row["seed"], row["instance"])
+            histories.setdefault((row["method"], row["mu"]), {})[key] = row["mean_covert_sum_rate"]
+        contrasts = (("pga_wmmse", "physics"), ("physics_wmmse", "physics"), ("pga_frozen", "physics"),
+                     ("pga_wmmse", "physics_wmmse"), ("pga_wmmse", "pga_frozen"),
+                     ("physics_warm1", "physics"), ("physics_warm1", "pga_wmmse"))
+        pairs = [paired_row(histories, method, mu, ref, mu) for mu in dict.fromkeys(args.mu)
+                 for method, ref in contrasts if (method, mu) in histories and (ref, mu) in histories]
+        if pairs:
+            write_csv(args.out / "paired.csv", pairs)
     print("GROUP_DONE", flush=True)
 
 
@@ -331,7 +387,9 @@ def main():
     run.add_argument("--device", default="cuda:0")
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
-    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES), default=METHODS)
+    run.add_argument("--methods", nargs="+",
+                     choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES, *ZERO_AOD_VARIANTS),
+                     default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
     run.add_argument("--tune-episodes", type=int, default=50)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
@@ -352,8 +410,13 @@ def main():
     if args.task == "evaluate":
         if any(method in CHECKPOINT_METHODS for method in args.methods) and args.ppo_run is None:
             run.error("--ppo-run is required for checkpoint policies")
-        if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS) for method in args.methods)) and not args.checkpoint_dir:
+        if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS, *ZERO_AOD_VARIANTS)
+                                      for method in args.methods)) and not args.checkpoint_dir:
             run.error("--checkpoint-dir is required for Fourier policies or --check-pairing")
+        if (set(FOURIER_PHYSICS_METHODS).intersection(args.methods) and args.rankers is None):
+            run.error("--rankers is required for Fourier + physics and its beam variants")
+        if set(ZERO_AOD_VARIANTS).intersection(args.methods) and (args.nominal or set(args.mu) != {0.}):
+            run.error("The component swaps and warm beam pilot require --mu 0")
     args.func(args)
 
 
