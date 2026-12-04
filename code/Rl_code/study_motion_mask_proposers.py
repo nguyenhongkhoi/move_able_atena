@@ -75,11 +75,16 @@ class ProposedMotion:
         self.proposer = proposer
 
     def act(self, env, obs):
+        _, _, _, _, shortlist, _, choice = self.decision(env, obs)
+        return {"T_raw": pick(shortlist, choice)}
+
+    def decision(self, env, obs):
         gradient = self.menu.position_gradient(env)
         targets, inputs = mask_bank(env, self.base, obs, gradient)
         existing = self.menu.propose(env, gradient)
         deltas = (torch.stack(existing, dim=1) - env.T[:, None]) / env.dmax
-        initial = pick(existing, self.base.ranker(obs, deltas).argmax(dim=1))
+        initial_index = self.base.ranker(obs, deltas).argmax(dim=1)
+        initial = pick(existing, initial_index)
         ranks = self.proposer(inputs)[:, 1:]
         masks = ranks.topk(4, dim=1).indices + 1
         batch = torch.arange(env.B, device=env.device)
@@ -89,8 +94,10 @@ class ProposedMotion:
             placed, eta, repair = movement(env, raw)
             scores.append(eta * self.menu.score(env, placed, None) - env.rho_rep * repair)
         # A positive margin lets the learned rollout choice break near ties.
-        scores[0] = scores[0] + .05
-        return {"T_raw": pick(shortlist, torch.stack(scores, dim=1).argmax(1))}
+        scores = torch.stack(scores, dim=1)
+        decision_scores = scores.clone()
+        decision_scores[:, 0] += .05
+        return gradient, initial_index, masks, ranks, shortlist, scores, decision_scores.argmax(dim=1)
 
 
 class MaskStudy(BeamWidth):
