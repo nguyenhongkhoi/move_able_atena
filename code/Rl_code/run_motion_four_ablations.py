@@ -44,6 +44,6 @@ if __name__ == "__main__":
     run_group(smoke, args, "timing")
     print("SMOKE_ALL_PASS", flush=True)
     full = Batch(args.source, False)
-    run_parallel(full, args, groups + [("rerank", 4), ("rerank", 8)])
+    run_parallel(full, args, groups)
     run_group(full, args, "timing")
     print("ALL_DONE", flush=True)
