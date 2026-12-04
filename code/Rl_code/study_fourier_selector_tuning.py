@@ -84,21 +84,29 @@ class SelectorMotion(RolloutMotion):
 class SelectorStudy(RolloutStudy):
     def __init__(self, args):
         super().__init__(args)
-        self.models = {name: copy.deepcopy(self.model) for name in VARIANTS[:2]}
-        self.models["early_risk"] = OutcomeModel(self.cfg["system"]["N"]).to(self.device)
+        self.models = self.build_models()
         self.settings = {name: dict(checks=CHECKS, minimum_gain=MIN_GAIN, rate_guard=LOCAL_RATE_GUARD,
-                                    slots_after_pilot=self.cfg["time"]["T_b"]) for name in VARIANTS}
-        self.settings["early_risk"].update(minimum_gain=.15, rate_guard=.30, slots_after_pilot=EARLY_SLOTS)
+                                    slots_after_pilot=self.cfg["time"]["T_b"]) for name in self.models}
+        if "early_risk" in self.settings:
+            self.settings["early_risk"].update(minimum_gain=.15, rate_guard=.30, slots_after_pilot=EARLY_SLOTS)
         if args.variant:
             self.model = self.models[args.variant]
+
+    def build_models(self):
+        models = {name: copy.deepcopy(self.model) for name in VARIANTS[:2]}
+        models["early_risk"] = OutcomeModel(self.cfg["system"]["N"]).to(self.device)
+        return models
+
+    def build_policy(self, base, env, method):
+        return SelectorMotion(base, self.proposer, env, self.models[method], method, self.settings[method])
 
     def setup(self, method, condition, batch):
         if method == "rollout_proposer":
             method = self.args.variant
-        if method not in VARIANTS:
+        if method not in self.models:
             return super().setup(method, condition, batch)
         env, base = BeamWidth.setup(self, "rank256+base", condition, batch)
-        policy = SelectorMotion(base, self.proposer, env, self.models[method], method, self.settings[method])
+        policy = self.build_policy(base, env, method)
         self.active_policy = policy
         return env, policy
 
@@ -215,7 +223,7 @@ class SelectorStudy(RolloutStudy):
                 model.load_state_dict(torch.load(path / "selector.pt", map_location=self.device, weights_only=True))
                 model.eval()
                 self.settings[name] = read_csv(path / "settings.csv")[0]
-            for method in ("cache_exact", *VARIANTS, "gs_full"):
+            for method in ("cache_exact", *self.models, "gs_full"):
                 self.sample(method)
             return
         method = self.args.variant

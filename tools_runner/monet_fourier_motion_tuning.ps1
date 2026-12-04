@@ -4,8 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Ranker,
     [Parameter(Mandatory=$true)][string]$Previous,
     [Parameter(Mandatory=$true)][string]$Baseline,
-    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit','oracle_inventory','rollout_proposer','gate_diagnosis','scale_active','local_pair','pairwise_rank','calibrated_guard','early_risk')][string]$Variant = 'all',
-    [ValidateSet('tuning','fallback','map','rollout','layout','selector')][string]$Stage = 'tuning',
+    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit','oracle_inventory','rollout_proposer','gate_diagnosis','scale_active','local_pair','pairwise_rank','calibrated_guard','early_risk','phase_fourier','phase_geometry_mlp')][string]$Variant = 'all',
+    [ValidateSet('tuning','fallback','map','rollout','layout','selector','phase')][string]$Stage = 'tuning',
     [string]$DiagnosticCheckpoint = ''
 )
 
@@ -36,6 +36,7 @@ $stages = @{
     rollout = @{study='code/Rl_code/study_fourier_rollout_candidates.py'; variants=@('oracle_inventory','rollout_proposer')}
     layout = @{study='code/Rl_code/study_fourier_layout_tuning.py'; variants=@('gate_diagnosis','scale_active','local_pair')}
     selector = @{study='code/Rl_code/study_fourier_selector_tuning.py'; variants=@('pairwise_rank','calibrated_guard','early_risk')}
+    phase = @{study='code/Rl_code/study_fourier_phase_features.py'; variants=@('phase_fourier','phase_geometry_mlp')}
 }
 $study = $stages[$Stage].study
 $variants = $stages[$Stage].variants
@@ -89,7 +90,7 @@ try {
         if ($job.ExitCode -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one Fourier worker failed; see its log' }
-    $timing = if ($usesDiagnosticCheckpoint) {
+    $timing = if ($usesDiagnosticCheckpoint -or $Stage -eq 'phase') {
         @('--checkpoints',(Join-Path $repo 'full'),'--out','timing')
     } elseif ($Stage -eq 'rollout') {
         @('--checkpoint',(Join-Path $repo 'full/rollout_proposer/rollout_round2.pt'),'--out','timing')
