@@ -1,0 +1,45 @@
+{
+  "batch": "monet_aod_baselines_20261204184949",
+  "train_seed": 0,
+  "channel_seed_base": 200000,
+  "episodes_per_aod": 100,
+  "validation_batch": 20,
+  "slots": 150,
+  "user_count": 3,
+  "antenna_count": 6,
+  "jam_dBm": 20,
+  "grid": [
+    0.0,
+    0.05,
+    0.1,
+    0.15,
+    0.2
+  ],
+  "hosts": [
+    {
+      "machine": "RTX 3060",
+      "remote_run": "monet_aod_baselines_20261204184949",
+      "commit": "6f3fd54",
+      "methods": [
+        "fpa_wmmse"
+      ]
+    },
+    {
+      "machine": "RTX 5060 Ti",
+      "remote_run": "monet_aod_baselines_20261204184949",
+      "commit": "6f3fd54",
+      "methods": [
+        "hung_ppo",
+        "hung_td3"
+      ]
+    },
+    {
+      "machine": "RTX 4060 Ti",
+      "remote_run": "monet_aod_baselines_20261204184949_mao_r1",
+      "commit": "74b6a9b",
+      "methods": [
+        "mao_ma_pda"
+      ]
+    }
+  ]
+}
