@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+cache_exact,nominal,1650,8250,6295,1955,0,0,0
+rollout_proposer,nominal,1650,8250,6480,1770,75,287,112

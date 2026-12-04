@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+rollout_proposer,nominal,30000,150000,121081,149750,39050,4865,1823
+rollout_proposer,unseen_aod,30000,150000,125631,148400,28300,5112,2681

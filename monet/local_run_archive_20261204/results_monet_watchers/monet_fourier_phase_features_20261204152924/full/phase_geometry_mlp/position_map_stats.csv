@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+phase_geometry_mlp,nominal,30000,150000,125405,148450,9600,8068,6617
+phase_geometry_mlp,unseen_aod,30000,150000,131395,146100,9100,9581,8183

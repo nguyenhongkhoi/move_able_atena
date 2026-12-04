@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+local_pair,nominal,30000,150000,119073,149750,5650,261,58
+local_pair,unseen_aod,30000,150000,122031,149800,400,6,2

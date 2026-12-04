@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,lookahead_gate,fourier+base,-0.21440182088853135,-0.29055063299700157,-0.14018803323722487,0.33,200
+nominal,lookahead_gate,gs_full,-1.0695233680685212,-1.2485922893261765,-0.8906117648749639,0.19,200
+unseen_aod,lookahead_gate,fourier+base,-0.057261311493855466,-0.12805252618668447,0.010821726816644894,0.435,200

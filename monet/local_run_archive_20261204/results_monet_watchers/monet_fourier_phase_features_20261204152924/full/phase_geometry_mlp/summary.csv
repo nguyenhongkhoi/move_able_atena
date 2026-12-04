@@ -1,0 +1,3 @@
+method,condition,episodes,rate,p10_rate,viol,any_viol,peak_excess,hold_frac
+phase_geometry_mlp,nominal,200,10.847229598992254,8.133877288881774,0.0,0.0,0.0,0.8717999999999999
+phase_geometry_mlp,unseen_aod,200,7.238766016657231,4.881469827934015,0.0,0.0,0.0,0.8941

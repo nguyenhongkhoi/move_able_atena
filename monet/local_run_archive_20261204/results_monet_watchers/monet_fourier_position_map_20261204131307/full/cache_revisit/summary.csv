@@ -1,0 +1,3 @@
+method,condition,episodes,rate,p10_rate,viol,any_viol,peak_excess,hold_frac
+cache_revisit,nominal,200,10.986327309044064,8.141076043329793,0.0,0.0,0.0,0.6599666666666667
+cache_revisit,unseen_aod,200,7.526155368854807,5.040348395321626,0.0,0.0,0.0,0.592

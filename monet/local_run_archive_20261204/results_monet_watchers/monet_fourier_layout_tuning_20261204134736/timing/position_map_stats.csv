@@ -1,0 +1,4 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+cache_exact,nominal,1650,8250,6295,1955,0,0,0
+scale_active,nominal,1650,8250,6222,2028,34,34,34
+local_pair,nominal,1650,8250,6298,1952,2,2,2

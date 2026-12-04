@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+pairwise_rank,nominal,30000,150000,119912,149500,36750,5800,2132
+pairwise_rank,unseen_aod,30000,150000,126530,149200,26500,7309,4086

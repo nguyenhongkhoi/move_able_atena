@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+phase_fourier,nominal,30000,150000,125081,148250,22650,7484,5670
+phase_fourier,unseen_aod,30000,150000,128559,148600,19450,7219,5208

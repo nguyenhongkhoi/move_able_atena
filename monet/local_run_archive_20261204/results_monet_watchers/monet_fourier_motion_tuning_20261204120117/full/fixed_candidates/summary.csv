@@ -1,0 +1,3 @@
+method,condition,episodes,rate,p10_rate,viol,any_viol,peak_excess,hold_frac
+fixed_candidates,nominal,200,10.050876036547528,7.5619079919224035,0.0,0.0,0.0,0.9799000000000001
+fixed_candidates,unseen_aod,200,7.174283387996813,4.882515681195805,0.0,0.0,0.0,0.9749000000000001

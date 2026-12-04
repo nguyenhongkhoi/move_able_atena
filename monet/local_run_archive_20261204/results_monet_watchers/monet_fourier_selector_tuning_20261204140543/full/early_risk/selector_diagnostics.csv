@@ -1,0 +1,3 @@
+method,condition,states,changed,useful_chosen,harmful_chosen,gain,useful_present,useful_in_top_k,useful_past_threshold,useful_past_guard
+early_risk,nominal,700,12,4,6,0.00042342356755398214,290,159,7,4
+early_risk,unseen_aod,700,13,4,4,0.0012842873111367226,342,182,7,5

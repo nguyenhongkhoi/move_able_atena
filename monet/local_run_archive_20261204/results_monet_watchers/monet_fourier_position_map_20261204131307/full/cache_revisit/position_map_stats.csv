@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+cache_revisit,nominal,30000,150000,123390,147100,0,29557,6431
+cache_revisit,unseen_aod,30000,150000,125240,145100,0,29416,10182

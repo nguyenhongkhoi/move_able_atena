@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,calibrated_guard,fourier+base,-0.10795416807507223,-0.18733372624211017,-0.028567443647374603,0.385,200
+nominal,calibrated_guard,gs_full,-0.9630757152550622,-1.1474575346385798,-0.7841269498329594,0.185,200
+unseen_aod,calibrated_guard,fourier+base,-0.13489508140801873,-0.2127892535303166,-0.054900272775801326,0.385,200

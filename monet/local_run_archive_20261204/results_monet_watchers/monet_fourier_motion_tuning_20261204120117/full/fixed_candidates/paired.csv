@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,fixed_candidates,fourier+base,-1.194316156985168,-1.3191636749922175,-1.0707667911632333,0.07,200
+nominal,fixed_candidates,gs_full,-2.049437704165158,-2.2543294558267974,-1.8530693380075984,0.075,200
+unseen_aod,fixed_candidates,fourier+base,-0.385325260720846,-0.4705599387445734,-0.30566846519558444,0.215,200

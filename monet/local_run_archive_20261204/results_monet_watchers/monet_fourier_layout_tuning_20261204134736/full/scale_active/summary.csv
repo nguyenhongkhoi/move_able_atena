@@ -1,0 +1,3 @@
+method,condition,episodes,rate,p10_rate,viol,any_viol,peak_excess,hold_frac
+scale_active,nominal,200,11.217299195050265,8.31603451757796,0.0,0.0,0.0,0.8266333333333332
+scale_active,unseen_aod,200,7.560552880406383,5.121173289122084,0.0,0.0,0.0,0.8171333333333333

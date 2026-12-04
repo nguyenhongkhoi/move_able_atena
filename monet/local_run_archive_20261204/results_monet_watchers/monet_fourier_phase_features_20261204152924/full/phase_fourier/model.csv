@@ -1,0 +1,2 @@
+method,seed,input_dim,phase_dim,geometry_dim,parameters
+phase_fourier,0,150,48,0,20769

@@ -1,0 +1,3 @@
+method,condition,states,changed,useful_chosen,harmful_chosen,gain,useful_present,useful_in_top_k,useful_past_threshold,useful_past_guard
+calibrated_guard,nominal,700,81,44,13,0.037598419934511185,290,208,71,49
+calibrated_guard,unseen_aod,700,117,61,15,0.03486106917262077,342,244,97,68

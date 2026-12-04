@@ -1,0 +1,4 @@
+﻿mu,method,episodes,slots,seed_base,batch,N,K,p_max_dBm,P_J_dBm,eps_rho,mean_covert_sum_rate,viol_rate,chi_mean,eta_mov_mean,changed_frac,source_run
+0.0,fourier,100,150,200000,20,6,3,30,20,0.0,13.075549442957985,0.0,1.0,0.986741991630965,0.0,monet_virtual_aod_sweep_20261204161028
+0.0,physics,100,150,200000,20,6,3,30,20,0.0,13.106906433810636,0.0,1.0,0.986011602371579,0.0176,monet_virtual_aod_sweep_20261204161028
+0.0,pga_wmmse,100,150,200000,20,6,3,30,20,0.0,14.118590999784104,0.0,1.0,0.9699960843118904,0.0,monet_virtual_aod_sweep_20261204161028

@@ -1,0 +1,2 @@
+﻿model,parameters,examples,epochs,final_batch_loss
+mlp,12520,1920,20,3.8488755226135254

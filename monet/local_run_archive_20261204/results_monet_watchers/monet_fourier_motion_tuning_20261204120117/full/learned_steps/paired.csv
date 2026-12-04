@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,learned_steps,fourier+base,-1.2836764504103306,-1.4088345366810946,-1.1638233757615137,0.045,200
+nominal,learned_steps,gs_full,-2.1387979975903204,-2.343105637450919,-1.9398853247393644,0.06,200
+unseen_aod,learned_steps,fourier+base,-0.5155061529509901,-0.6057447841363818,-0.4306189138478199,0.185,200

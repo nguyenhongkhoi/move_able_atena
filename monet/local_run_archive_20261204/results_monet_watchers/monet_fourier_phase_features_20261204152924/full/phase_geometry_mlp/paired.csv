@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,phase_geometry_mlp,fourier+base,-0.397962594540445,-0.49857674453342504,-0.30140845212750794,0.215,200
+nominal,phase_geometry_mlp,gs_full,-1.2530841417204348,-1.4337693482212228,-1.0756221108174477,0.135,200
+unseen_aod,phase_geometry_mlp,fourier+base,-0.32084263206042896,-0.4044622013389376,-0.24094447478880954,0.25,200

@@ -1,0 +1,5 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+cache_exact,nominal,1650,8250,6295,1955,0,0,0
+pairwise_rank,nominal,1650,8250,6394,1856,79,179,79
+calibrated_guard,nominal,1650,8250,6423,1827,202,591,239
+early_risk,nominal,1650,8250,6248,2002,36,36,18

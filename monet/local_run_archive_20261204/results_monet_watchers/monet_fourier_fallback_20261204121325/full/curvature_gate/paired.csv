@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,curvature_gate,fourier+base,0.0077036012811459555,-0.06052123398460417,0.076122526226765,0.5,200
+nominal,curvature_gate,gs_full,-0.8474179458988439,-1.0225830938824627,-0.6786668814122443,0.225,200
+unseen_aod,curvature_gate,fourier+base,0.004466644048730499,-0.05660553522231751,0.061581681408661465,0.48,200

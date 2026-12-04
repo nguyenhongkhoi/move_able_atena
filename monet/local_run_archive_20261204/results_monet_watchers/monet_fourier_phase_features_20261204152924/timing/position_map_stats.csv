@@ -1,0 +1,4 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+cache_exact,nominal,1650,8250,6295,1955,0,0,0
+phase_fourier,nominal,1650,8250,6562,1688,59,315,218
+phase_geometry_mlp,nominal,1650,8250,6683,1567,23,432,340

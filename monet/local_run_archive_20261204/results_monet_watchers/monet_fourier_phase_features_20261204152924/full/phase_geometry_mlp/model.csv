@@ -1,0 +1,2 @@
+method,seed,input_dim,phase_dim,geometry_dim,parameters
+phase_geometry_mlp,0,172,48,22,23569

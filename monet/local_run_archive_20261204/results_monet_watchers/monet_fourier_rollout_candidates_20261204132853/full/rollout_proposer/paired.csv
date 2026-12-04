@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,rollout_proposer,fourier+base,-0.03684033021364344,-0.0895239172383972,0.01187597762596611,0.285,200
+nominal,rollout_proposer,gs_full,-0.8919618773936334,-1.0742732075887873,-0.7123295580688292,0.22,200
+unseen_aod,rollout_proposer,fourier+base,-0.10832419104475871,-0.16656321950696445,-0.053183603827635165,0.275,200

@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,pairwise_rank,fourier+base,-0.04981331747262987,-0.134782150923928,0.036979970129472794,0.36,200
+nominal,pairwise_rank,gs_full,-0.9049348646526199,-1.0814523626911405,-0.734445907948681,0.195,200
+unseen_aod,pairwise_rank,fourier+base,-0.11130024588418401,-0.18262373242862598,-0.044919532349692474,0.33,200

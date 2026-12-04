@@ -1,0 +1,3 @@
+method,condition,states,changed,useful_chosen,harmful_chosen,gain,useful_present,useful_in_top_k,useful_past_threshold,useful_past_guard
+pairwise_rank,nominal,700,24,17,5,0.017530638724565506,290,146,30,17
+pairwise_rank,unseen_aod,700,58,33,9,0.016242414712905884,342,171,52,35

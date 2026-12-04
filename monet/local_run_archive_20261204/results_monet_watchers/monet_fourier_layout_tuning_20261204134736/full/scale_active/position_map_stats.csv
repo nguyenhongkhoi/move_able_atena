@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+scale_active,nominal,30000,150000,119287,149050,12100,365,364
+scale_active,unseen_aod,30000,150000,122196,149550,13150,339,336

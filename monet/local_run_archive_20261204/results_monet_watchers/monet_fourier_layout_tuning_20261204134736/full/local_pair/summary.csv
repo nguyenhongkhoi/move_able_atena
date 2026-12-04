@@ -1,0 +1,3 @@
+method,condition,episodes,rate,p10_rate,viol,any_viol,peak_excess,hold_frac
+local_pair,nominal,200,11.248001763516356,8.340525335731725,0.0,0.0,0.0,0.8253999999999999
+local_pair,unseen_aod,200,7.564299901601726,5.18504339882498,0.0,0.0,0.0,0.8158666666666667

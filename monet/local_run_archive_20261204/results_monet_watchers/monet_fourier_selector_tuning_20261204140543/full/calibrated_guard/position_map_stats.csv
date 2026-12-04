@@ -1,0 +1,3 @@
+method,condition,slots,original_score_requests,exact_hits,original_score_evals,extra_score_evals,extra_slots,changed_slots
+calibrated_guard,nominal,30000,150000,120735,149150,65200,9730,4952
+calibrated_guard,unseen_aod,30000,150000,128658,144950,48500,10581,6106

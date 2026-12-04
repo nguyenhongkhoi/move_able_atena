@@ -1,0 +1,4 @@
+condition,method,baseline,mean_delta,ci_low,ci_high,win_frac,episodes
+nominal,cache_revisit,fourier+base,-0.2588648844886359,-0.34489025146686225,-0.17598252939256273,0.28,200
+nominal,cache_revisit,gs_full,-1.1139864316686259,-1.3010959737347756,-0.9291369633492217,0.175,200
+unseen_aod,cache_revisit,fourier+base,-0.033453279862853416,-0.1008370450707081,0.033325995193112495,0.47,200
