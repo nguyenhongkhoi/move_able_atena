@@ -4,8 +4,9 @@ param(
     [Parameter(Mandatory=$true)][string]$Ranker,
     [Parameter(Mandatory=$true)][string]$Previous,
     [Parameter(Mandatory=$true)][string]$Baseline,
-    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit','oracle_inventory','rollout_proposer')][string]$Variant = 'all',
-    [ValidateSet('tuning','fallback','map','rollout')][string]$Stage = 'tuning'
+    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit','oracle_inventory','rollout_proposer','gate_diagnosis','scale_active','local_pair')][string]$Variant = 'all',
+    [ValidateSet('tuning','fallback','map','rollout','layout')][string]$Stage = 'tuning',
+    [string]$DiagnosticCheckpoint = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,11 +22,18 @@ $cpuCount = [Math]::Min(16, [Math]::Max(1, [Math]::Floor([Environment]::Processo
 $affinity = [IntPtr]([int]([Math]::Pow(2, $cpuCount) - 1))
 [Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = $affinity
 $common = @('--source',$Source,'--ranker',$Ranker,'--previous',$Previous,'--baseline',$Baseline)
+if ($Stage -eq 'layout') {
+    if (-not $DiagnosticCheckpoint -or -not (Test-Path -LiteralPath $DiagnosticCheckpoint -PathType Leaf)) {
+        throw 'Layout stage requires the previous rollout checkpoint'
+    }
+    $common += @('--diagnostic-checkpoint',$DiagnosticCheckpoint)
+}
 $stages = @{
     tuning = @{study='code/Rl_code/study_fourier_motion_tuning.py'; variants=@('fixed_candidates','learned_steps')}
     fallback = @{study='code/Rl_code/study_fourier_fallback.py'; variants=@('lookahead_gate','curvature_gate')}
     map = @{study='code/Rl_code/study_fourier_position_map.py'; variants=@('cache_exact','cache_explore','cache_revisit')}
     rollout = @{study='code/Rl_code/study_fourier_rollout_candidates.py'; variants=@('oracle_inventory','rollout_proposer')}
+    layout = @{study='code/Rl_code/study_fourier_layout_tuning.py'; variants=@('gate_diagnosis','scale_active','local_pair')}
 }
 $study = $stages[$Stage].study
 $variants = $stages[$Stage].variants
@@ -65,6 +73,9 @@ try {
         $params = @('-NoProfile','-NonInteractive','-File',$PSCommandPath,
                     '-Python',$Python,'-Source',$Source,'-Ranker',$Ranker,
                     '-Previous',$Previous,'-Baseline',$Baseline,'-Variant',$name,'-Stage',$Stage)
+        if ($Stage -eq 'layout') {
+            $params += @('-DiagnosticCheckpoint',$DiagnosticCheckpoint)
+        }
         $commandLine = ($params | ForEach-Object { '"' + $_ + '"' }) -join ' '
         $job = Start-Process -FilePath 'powershell.exe' -ArgumentList $commandLine -WorkingDirectory $repo -WindowStyle Hidden -PassThru
         Write-Status "WORKER $name PID=$($job.Id)"
@@ -76,7 +87,9 @@ try {
         if ($job.ExitCode -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one Fourier worker failed; see its log' }
-    $timing = if ($Stage -eq 'rollout') {
+    $timing = if ($Stage -eq 'layout') {
+        @('--checkpoints',(Join-Path $repo 'full'),'--out','timing')
+    } elseif ($Stage -eq 'rollout') {
         @('--checkpoint',(Join-Path $repo 'full/rollout_proposer/rollout_round2.pt'),'--out','timing')
     } elseif ($Stage -eq 'map') {
         @('--timing','--out','timing')

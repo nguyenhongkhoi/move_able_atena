@@ -86,6 +86,9 @@ class RolloutMotion(MappedMotion):
         super().__init__(base, proposer, env, "cache_exact")
         self.model = model
 
+    def candidates(self, env, original, gradient):
+        return geometry(env, original, gradient)
+
     def features(self, env, obs, gradient, targets):
         directions = F.normalize(gradient, dim=-1, eps=1e-12)
         inputs = torch.cat((self.base.ranker.normalizer.normalize(obs),
@@ -128,7 +131,7 @@ class RolloutMotion(MappedMotion):
 
     def act(self, env, obs):
         gradient, original, score, _ = self.baseline(env, obs)
-        targets = geometry(env, original, gradient)
+        targets = self.candidates(env, original, gradient)
         features = self.features(env, obs, gradient, targets)
         return {"T_raw": self.select(env, original, score, targets, features)}
 
@@ -156,7 +159,7 @@ class RolloutStudy(MapStudy):
             for slot in range(4 if self.args.smoke else env.N_s):
                 with torch.no_grad():
                     gradient, original, score, _ = policy.baseline(env, obs)
-                    targets = geometry(env, original, gradient)
+                    targets = policy.candidates(env, original, gradient)
                     features = policy.features(env, obs, gradient, targets) if training else None
                     target = original if not training or round_id == 0 else policy.select(
                         env, original, score, targets, features)
