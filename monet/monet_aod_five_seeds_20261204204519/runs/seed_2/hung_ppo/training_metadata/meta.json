@@ -1,0 +1,21 @@
+{
+  "seed": 2,
+  "algo": "hung_ppo_orig",
+  "algo_tag": "hung_ppo_orig_ma",
+  "start_time": "2026-12-04T21:31:44",
+  "end_time": "2026-12-04T21:53:36",
+  "python": "3.12.8",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda:0",
+  "cuda_device_name": "NVIDIA GeForce RTX 3060",
+  "git_commit": null,
+  "smoke_test": false,
+  "net_type": "mlp",
+  "actor_params": 95072,
+  "critic_params": 82945,
+  "n_critics": 1,
+  "train_time_s": 1282.2474797999894,
+  "model_used": "best_model_unconstrained.pt"
+}

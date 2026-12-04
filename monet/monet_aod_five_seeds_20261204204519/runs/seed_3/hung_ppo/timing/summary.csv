@@ -1,0 +1,2 @@
+﻿mu,method,episodes,slots,seed_base,batch,N,K,p_max_dBm,P_J_dBm,eps_rho,train_seed,checkpoint_run,mean_covert_sum_rate,viol_rate,chi_mean,eta_mov_mean,changed_frac,mean_raw_sum_rate,ms_per_slot,p95_ms
+,hung_ppo,10,150,203000,1,6,3,30,20,,3,20261204_212031_hung_ppo_orig_ma_monet_fd_N6_seed3,0.012905599754741958,0.9800000000000001,1.0,0.9996075331496425,0.0,0.8609101195371804,2.2500101712842784,2.6656100749969482

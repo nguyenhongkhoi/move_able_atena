@@ -1,0 +1,197 @@
+{
+  "batch": "monet_aod_five_seeds_20261204204519",
+  "seed0_batch": "monet_aod_baselines_20261204184949",
+  "train_seeds": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "channel_seed_bases": {
+    "1": 201000,
+    "2": 202000,
+    "3": 203000,
+    "4": 204000
+  },
+  "mask_training_data": "archived 1920-example mask dataset protocol",
+  "selector_training_bases": {
+    "1": 239000,
+    "2": 240000,
+    "3": 241000,
+    "4": 242000
+  },
+  "frozen_common_components": [
+    "ranker w256",
+    "finetuned leakage projected beamformer"
+  ],
+  "hosts": {
+    "busan": {
+      "machine": "RTX 4090 Busan",
+      "launcher_pid": 28988,
+      "commit": "a37f7a2",
+      "lanes": [
+        [
+          [
+            "mask_data",
+            0
+          ],
+          [
+            "physics",
+            1
+          ],
+          [
+            "physics",
+            3
+          ],
+          [
+            "pga_wmmse",
+            1
+          ]
+        ],
+        [
+          [
+            "pga_wmmse",
+            2
+          ],
+          [
+            "physics",
+            2
+          ],
+          [
+            "physics",
+            4
+          ]
+        ],
+        [
+          [
+            "fpa_wmmse",
+            4
+          ],
+          [
+            "mlp_physics",
+            1
+          ],
+          [
+            "mlp_physics",
+            3
+          ]
+        ],
+        [
+          [
+            "hung_td3",
+            4
+          ],
+          [
+            "mlp_physics",
+            2
+          ],
+          [
+            "mlp_physics",
+            4
+          ]
+        ],
+        [
+          [
+            "mao_ma_pda",
+            1
+          ]
+        ],
+        [
+          [
+            "mao_ma_pda",
+            2
+          ]
+        ]
+      ]
+    },
+    "s3060": {
+      "machine": "RTX 3060",
+      "launcher_pid": 27724,
+      "commit": "a37f7a2",
+      "lanes": [
+        [
+          [
+            "hung_ppo",
+            1
+          ],
+          [
+            "hung_ppo",
+            2
+          ],
+          [
+            "fpa_wmmse",
+            1
+          ]
+        ]
+      ]
+    },
+    "s4060": {
+      "machine": "RTX 4060 Ti",
+      "launcher_pid": 21472,
+      "commit": "a37f7a2",
+      "lanes": [
+        [
+          [
+            "hung_td3",
+            1
+          ],
+          [
+            "hung_ppo",
+            3
+          ],
+          [
+            "pga_wmmse",
+            3
+          ],
+          [
+            "fpa_wmmse",
+            3
+          ]
+        ],
+        [
+          [
+            "mao_ma_pda",
+            3
+          ]
+        ]
+      ]
+    },
+    "s5060": {
+      "machine": "RTX 5060 Ti",
+      "launcher_pid": 26376,
+      "commit": "a37f7a2",
+      "lanes": [
+        [
+          [
+            "hung_td3",
+            2
+          ],
+          [
+            "hung_td3",
+            3
+          ]
+        ],
+        [
+          [
+            "pga_wmmse",
+            4
+          ],
+          [
+            "hung_ppo",
+            4
+          ],
+          [
+            "fpa_wmmse",
+            2
+          ]
+        ],
+        [
+          [
+            "mao_ma_pda",
+            4
+          ]
+        ]
+      ]
+    }
+  }
+}
