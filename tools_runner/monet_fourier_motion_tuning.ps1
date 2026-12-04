@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Ranker,
     [Parameter(Mandatory=$true)][string]$Previous,
     [Parameter(Mandatory=$true)][string]$Baseline,
-    [ValidateSet('all','fixed_candidates','learned_steps')][string]$Variant = 'all'
+    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate')][string]$Variant = 'all',
+    [ValidateSet('tuning','fallback')][string]$Stage = 'tuning'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,8 @@ $cpuCount = [Math]::Min(16, [Math]::Max(1, [Math]::Floor([Environment]::Processo
 $affinity = [IntPtr]([int]([Math]::Pow(2, $cpuCount) - 1))
 [Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = $affinity
 $common = @('--source',$Source,'--ranker',$Ranker,'--previous',$Previous,'--baseline',$Baseline)
-$study = 'code/Rl_code/study_fourier_motion_tuning.py'
+$study = if ($Stage -eq 'fallback') { 'code/Rl_code/study_fourier_fallback.py' } else { 'code/Rl_code/study_fourier_motion_tuning.py' }
+$variants = if ($Stage -eq 'fallback') { @('lookahead_gate','curvature_gate') } else { @('fixed_candidates','learned_steps') }
 $statusFile = if ($Variant -eq 'all') { 'logs/status.log' } else { "logs/status_$Variant.log" }
 
 function Write-Status {
@@ -42,6 +44,7 @@ function Invoke-Study {
 }
 
 if ($Variant -ne 'all') {
+    if ($Variant -notin $variants) { throw 'Variant does not belong to this stage' }
     $code = Invoke-Study "smoke_$Variant" @('--variant',$Variant,'--smoke','--out',"smoke/$Variant")
     if ($code -ne 0) { exit $code }
     exit (Invoke-Study "full_$Variant" @('--variant',$Variant,'--out',"full/$Variant"))
@@ -52,10 +55,10 @@ try {
     $gpu = & nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.free --format=csv,noheader,nounits
     if ($LASTEXITCODE -ne 0) { throw 'nvidia-smi failed' }
     Write-Status "GPU $gpu"
-    $jobs = foreach ($name in @('fixed_candidates','learned_steps')) {
+    $jobs = foreach ($name in $variants) {
         $params = @('-NoProfile','-NonInteractive','-File',$PSCommandPath,
                     '-Python',$Python,'-Source',$Source,'-Ranker',$Ranker,
-                    '-Previous',$Previous,'-Baseline',$Baseline,'-Variant',$name)
+                    '-Previous',$Previous,'-Baseline',$Baseline,'-Variant',$name,'-Stage',$Stage)
         $commandLine = ($params | ForEach-Object { '"' + $_ + '"' }) -join ' '
         $job = Start-Process -FilePath 'powershell.exe' -ArgumentList $commandLine -WorkingDirectory $repo -WindowStyle Hidden -PassThru
         Write-Status "WORKER $name PID=$($job.Id)"
@@ -67,8 +70,12 @@ try {
         if ($job.ExitCode -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one Fourier worker failed; see its log' }
-    $checkpoint = Join-Path $repo 'full/learned_steps/learned_round2.pt'
-    $code = Invoke-Study 'timing' @('--learned',$checkpoint,'--out','timing')
+    $timing = if ($Stage -eq 'fallback') {
+        @('--checkpoints',(Join-Path $repo 'full'),'--out','timing')
+    } else {
+        @('--learned',(Join-Path $repo 'full/learned_steps/learned_round2.pt'),'--out','timing')
+    }
+    $code = Invoke-Study 'timing' $timing
     if ($code -ne 0) { throw 'Timing failed; see logs/timing.log' }
     Write-Status 'ALL_DONE EXIT=0'
     exit 0
