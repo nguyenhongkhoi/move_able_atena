@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Python,
     [Parameter(Mandatory=$true)][string]$Assets,
-    [Parameter(Mandatory=$true)][string]$Rankers
+    [Parameter(Mandatory=$true)][string]$Rankers,
+    [string]$ReuseSweep
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,9 +38,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'nvidia-smi failed' }
     Write-Status "LAUNCH_PID=$PID CPU_AFFINITY=$cpuCount GPU $gpu"
     $base = @('evaluate','--checkpoint-dir',$Assets,'--rankers',$Rankers,'--device','cuda:0','--seed-base','200000')
+    $inputs = @('full/fourier','full/pga')
+    if ($ReuseSweep) {
+        $previous = (Resolve-Path -LiteralPath $ReuseSweep).Path
+        $inputs += @((Join-Path $previous 'fourier'),(Join-Path $previous 'pga'))
+        $grid = @('0','0.02','0.04','0.06','0.08','0.10')
+        $newPoints = @('0.02','0.04','0.06','0.08')
+        $smokePoints = @('0','0.08')
+    } else {
+        $grid = @('0','0.1','0.2','0.3','0.35')
+        $newPoints = $grid
+        $smokePoints = @('0','0.35')
+    }
     Invoke-Study 'smoke' ($base + @('--out','smoke','--batch','2','--episodes','2','--slots','4',
-        '--mu','0','0.35','--check-pairing'))
-    $settings = $base + @('--batch','20','--episodes','100','--mu','0','0.1','0.2','0.3','0.35')
+        '--check-pairing','--mu') + $smokePoints)
+    $settings = $base + @('--batch','20','--episodes','100','--mu') + $newPoints
     $jobs = @{}
     foreach ($group in 'fourier','pga') {
         $methods = if ($group -eq 'fourier') { @('fourier','physics') } else { @('pga_wmmse') }
@@ -68,7 +81,7 @@ try {
         if ($job.ExitCode -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one worker failed; check its logs' }
-    Invoke-Study 'merge' @('merge','--inputs','full/fourier','full/pga','--out','full')
+    Invoke-Study 'merge' (@('merge','--out','full','--mu') + $grid + @('--inputs') + $inputs)
     Write-Status 'ALL_DONE EXIT=0'
     exit 0
 }

@@ -146,12 +146,13 @@ def plot_summary(rows, destination):
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.5), layout="constrained")
+    grid = sorted({row["mu"] for row in rows})
     for method, marker in zip(METHODS, ("o", "s", "^")):
         points = [row for row in rows if row["method"] == method]
         for ax, key, label in zip(axes, ("mean_covert_sum_rate", "chi_mean"),
                                   ("Covert sum rate (bit/s/Hz)", r"Mean beam scaling $\chi$")):
             ax.plot([r["mu"] for r in points], [r[key] for r in points], marker=marker, label=LABELS[method])
-            ax.set(xlabel=r"Maximum virtual AoD error $\mu$", ylabel=label, xticks=MU_GRID)
+            ax.set(xlabel=r"Maximum virtual AoD error $\mu$", ylabel=label, xticks=grid)
             ax.grid(alpha=.25)
     axes[0].legend(frameon=False)
     fig.savefig(destination, dpi=200)
@@ -159,14 +160,24 @@ def plot_summary(rows, destination):
 
 
 def merge_groups(args):
-    summaries = sorted((row for src in args.inputs for row in read_csv(src / "summary.csv")),
-                       key=lambda row: (row["mu"], METHODS.index(row["method"])))
-    episodes = [row for src in args.inputs for row in read_csv(src / "episodes.csv")]
-    slots = [row for src in args.inputs for row in read_csv(src / "sum_rate_by_slot.csv")]
-    if len(summaries) != len(MU_GRID) * len(METHODS) or {
+    grid = sorted(set(args.mu))
+    if grid[0] != 0 or any(not 0 <= mu <= .35 for mu in grid):
+        raise ValueError("The merged grid must start at mu=0 and stay within [0, 0.35]")
+    summaries, episodes, slots = [], [], []
+    for source in args.inputs:
+        source_run = source.resolve().parents[2].name
+        summaries.extend(dict(row, source_run=source_run) for row in read_csv(source / "summary.csv")
+                         if row["mu"] in grid)
+        episodes.extend(row for row in read_csv(source / "episodes.csv") if row["mu"] in grid)
+        slots.extend(row for row in read_csv(source / "sum_rate_by_slot.csv") if row["mu"] in grid)
+    summaries.sort(key=lambda row: (row["mu"], METHODS.index(row["method"])))
+    if len(summaries) != len(grid) * len(METHODS) or {
         (row["method"], row["mu"]) for row in summaries
-    } != {(method, mu) for method in METHODS for mu in MU_GRID}:
+    } != {(method, mu) for method in METHODS for mu in grid}:
         raise ValueError("Incomplete sweep or duplicate grid points")
+    protocol = ("episodes", "slots", "seed_base", "batch", "N", "K", "p_max_dBm", "P_J_dBm")
+    if len({tuple(row[key] for key in protocol) for row in summaries}) != 1:
+        raise ValueError("Sweep points differ in their evaluation settings")
     histories = {}
     for row in episodes:
         values = histories.setdefault((row["method"], row["mu"]), {})
@@ -174,9 +185,12 @@ def merge_groups(args):
         if key in values:
             raise ValueError("Duplicate episode")
         values[key] = row["mean_covert_sum_rate"]
-    pairs = [paired_row(histories, method, mu, reference, mu) for mu in MU_GRID
+    for row in summaries:
+        if len(histories[(row["method"], row["mu"])]) != row["episodes"]:
+            raise ValueError("Episode rows do not match the summary")
+    pairs = [paired_row(histories, method, mu, reference, mu) for mu in grid
              for method, reference in (("physics", "fourier"), ("fourier", "pga_wmmse"), ("physics", "pga_wmmse"))]
-    pairs.extend(paired_row(histories, method, mu, method, 0.) for method in METHODS for mu in MU_GRID[1:])
+    pairs.extend(paired_row(histories, method, mu, method, 0.) for method in METHODS for mu in grid[1:])
     write_csv(args.out / "summary.csv", summaries)
     write_csv(args.out / "episodes.csv", episodes)
     write_csv(args.out / "paired.csv", pairs)
@@ -203,6 +217,7 @@ def main():
     merge = subparsers.add_parser("merge")
     merge.add_argument("--inputs", required=True, type=Path, nargs="+")
     merge.add_argument("--out", required=True, type=Path)
+    merge.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     merge.set_defaults(func=merge_groups)
     args = parser.parse_args()
     args.func(args)
