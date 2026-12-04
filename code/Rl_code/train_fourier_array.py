@@ -35,6 +35,8 @@ def build_env(args, device):
     cfg["system"]["N"] = args.antennas
     cfg["monet"]["virtual_aod_mu"] = MU
     cfg["beam_pilot"] = {"hidden": 192, "mmse_anchor": True}
+    # The in-memory beam is assigned after construction, before any training slot.
+    cfg["env"]["interface_overrides"]["bf_mode"] = "mmse"
     return CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu"), cfg
 
 
@@ -70,7 +72,7 @@ def beam_fit(args, env, geometry, beam):
                 nn.utils.clip_grad_norm_(beam.parameters(), 1., error_if_nonfinite=True)
                 optimizer.step()
             with torch.no_grad():
-                obs, _, _, _, info = env.step_controls(T_raw=raw)
+                obs, _, _, _, info = env.step_controls(T_raw=raw, bf_mode="learned")
                 total += info["R_sum_covert"].mean().item()
         records.append(dict(rollout=episode + 1, rate=total / args.slots))
         print(f"BEAM rollout={episode + 1} rate={total / args.slots:.6f}", flush=True)
@@ -103,7 +105,7 @@ def corpus(args, env, geometry):
                 raw = pick(base_targets, base_gains.argmax(dim=1))
             else:
                 raw = base_targets[2]
-            obs, _, _, _, _ = env.step_controls(T_raw=raw)
+            obs, _, _, _, _ = env.step_controls(T_raw=raw, bf_mode="learned")
         print(f"CORPUS rollout={episode + 1}/{args.label_rollouts}", flush=True)
     return tuple(torch.cat(col) for col in zip(*rows))
 

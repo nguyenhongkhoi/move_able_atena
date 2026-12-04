@@ -177,6 +177,8 @@ class Worker:
 
     def launch(self):
         groups = list(allocation()[self.args.host].values())
+        if self.args.only_array_learned:
+            groups = [g for g in groups if g[0][0] != 6 and g[0][3] in LEARNED]
         cpu = [g for g in groups if self.is_cpu(g)]
         gpu = [g for g in groups if not self.is_cpu(g)]
         if gpu and not self.args.gpu_lanes:
@@ -225,6 +227,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--cpu-lanes", required=True, type=int)
     parser.add_argument("--gpu-lanes", required=True, type=int)
+    parser.add_argument("--only-array-learned", action="store_true")
     args = parser.parse_args()
     if args.cpu_lanes < 1 or args.gpu_lanes < 0:
         parser.error("Need at least one CPU lane and nonnegative GPU lanes")
