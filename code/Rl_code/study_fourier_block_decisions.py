@@ -206,14 +206,14 @@ def validate(args, device):
     model = BlockRanker(state["obs_dim"]).to(device)
     model.load_state_dict(state["model"])
     model.eval()
-    rows, timings, comparisons = [], [], []
+    rows, summaries, timings, comparisons = [], [], [], []
     for condition in args.condition or (("nominal",) if args.timing else CONDITIONS):
         rates = {}
         for method in ("fourier", "block_ranker"):
             env = environment(args.checkpoint_dir, condition, args.batch, device)
             env.timing = env.profile_ap = args.timing
             policy = FourierCachePolicy(env, args.checkpoint_dir)
-            times, batch_rates = [], []
+            times, episode_metrics = [], []
             for index in range(-int(args.timing), args.episodes // args.batch):
                 seed = args.seed_base + index
                 obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
@@ -232,19 +232,28 @@ def validate(args, device):
                     blocks.append(block)
                 if index >= 0:
                     episode = torch.stack(blocks, dim=1).mean(dim=1)
-                    batch_rates.append(episode[:, 0])
+                    episode_metrics.append(episode)
                     for instance, values in enumerate(episode.tolist()):
                         rows.append(dict(condition=condition, method=method, seed=seed, instance=instance,
                                          **dict(zip(METRICS, values))))
-            rates[method] = torch.cat(batch_rates)
+            combined = torch.cat(episode_metrics)
+            rates[method] = combined[:, 0]
+            summaries.append(dict(condition=condition, method=method, episodes=len(combined),
+                                  **dict(zip(METRICS, combined.mean(dim=0).tolist()))))
             if times:
                 tensor = torch.tensor(times, dtype=torch.float64)
                 timings.append(dict(condition=condition, method=method, slots=len(times),
-                                    mean_ms=tensor.mean().item(), p95_ms=tensor.quantile(.95).item()))
+                                    mean_ms=tensor.mean().item(), median_ms=tensor.quantile(.5).item(),
+                                    p95_ms=tensor.quantile(.95).item()))
         diff = rates["block_ranker"] - rates["fourier"]
+        rng = torch.Generator().manual_seed(399)
+        indices = torch.randint(len(diff), (4000, len(diff)), generator=rng)
+        resampled = diff.cpu()[indices].mean(dim=1)
         comparisons.append(dict(condition=condition, episodes=len(diff), delta=diff.mean().item(),
+                                ci_low=resampled.quantile(.025).item(), ci_high=resampled.quantile(.975).item(),
                                 win_fraction=(diff > 0).double().mean().item()))
     write_csv(args.out / "episodes.csv", rows)
+    write_csv(args.out / "summary.csv", summaries)
     write_csv(args.out / "paired.csv", comparisons)
     if timings:
         write_csv(args.out / "latency.csv", timings)
@@ -267,8 +276,9 @@ def main():
         parser.error("--model is required for validation")
     if args.timing and args.task != "validate":
         parser.error("--timing is only used for validation")
-    args.episodes = args.episodes if args.episodes is not None else (10 if args.timing else 200)
-    args.batch = args.batch if args.batch is not None else (1 if args.timing else 50)
+    default_episodes, default_batch = (96, 24) if args.task == "train" else (200, 50)
+    args.episodes = args.episodes if args.episodes is not None else (10 if args.timing else default_episodes)
+    args.batch = args.batch if args.batch is not None else (1 if args.timing else default_batch)
     args.seed_base = args.seed_base if args.seed_base is not None else (237000 if args.task == "train" else 200000)
     if args.batch <= 0 or args.episodes <= 0 or args.episodes % args.batch:
         parser.error("--episodes must be a positive multiple of --batch")
