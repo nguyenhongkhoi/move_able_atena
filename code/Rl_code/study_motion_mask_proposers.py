@@ -69,10 +69,28 @@ def mask_bank(env, policy, obs, gradient):
 class ProposedMotion:
     needs_obs = True
 
-    def __init__(self, base, proposer):
+    def __init__(self, base, proposer, shortlist_size=4, step_scales=(1.,), diversity_penalty=0.):
         self.base = base
         self.menu = base.menu
         self.proposer = proposer
+        self.shortlist_size = shortlist_size
+        self.step_scales = step_scales
+        self.diversity_penalty = diversity_penalty
+
+    def select_masks(self, env, ranks):
+        if not self.diversity_penalty:
+            return ranks.topk(self.shortlist_size, dim=1).indices + 1
+        ids = torch.arange(1, 64, device=env.device)
+        bits = (ids[:, None] >> torch.arange(6, device=env.device)) & 1
+        options = ranks.clone()
+        selected = []
+        for _ in range(self.shortlist_size):
+            index = options.argmax(dim=1)
+            selected.append(index + 1)
+            distance = (bits[None] != bits[index, None]).sum(dim=2)
+            options = options - self.diversity_penalty * (2 - distance).clamp_min(0)
+            options.scatter_(1, index[:, None], -torch.inf)
+        return torch.stack(selected, dim=1)
 
     def act(self, env, obs):
         _, _, _, _, shortlist, _, choice = self.decision(env, obs)
@@ -86,9 +104,13 @@ class ProposedMotion:
         initial_index = self.base.ranker(obs, deltas).argmax(dim=1)
         initial = pick(existing, initial_index)
         ranks = self.proposer(inputs)[:, 1:]
-        masks = ranks.topk(4, dim=1).indices + 1
+        masks = self.select_masks(env, ranks)
         batch = torch.arange(env.B, device=env.device)
-        shortlist = [initial] + [targets[batch, index] for index in masks.unbind(1)]
+        shortlist = [initial]
+        for index in masks.unbind(1):
+            target = targets[batch, index]
+            for scale in self.step_scales:
+                shortlist.append(target if scale == 1. else env.T + scale * (target - env.T))
         scores = []
         for raw in shortlist:
             placed, eta, repair = movement(env, raw)
