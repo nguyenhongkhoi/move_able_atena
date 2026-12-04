@@ -7,10 +7,9 @@ from pathlib import Path
 
 GRID = (0., .05, .10, .15, .20)
 LABELS = {
-    "physics": "Fourier + physics",
-    "mlp_physics": "MLP + physics",
+    "physics": "**Fourier + physics (Proposed)**",
+    "mlp_physics": "MLP + physics (ablation)",
     "pga_wmmse": "PGA–WMMSE",
-    "ppo_mlp": "PPO-MLP",
     "mao_ma_pda": "Mao MA-PDA",
     "hung_ppo": "Hung-PPO",
     "hung_td3": "Hung-TD3",
@@ -50,14 +49,13 @@ def summaries(root, source, timing, methods):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("reference", "ablation", "ppo", "runs", "out"):
+    for name in ("reference", "ablation", "runs", "out"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--batch-id", required=True)
     args = parser.parse_args()
     records = summaries(args.reference / "full", args.reference.name, args.ablation / "full/timing",
                         ("physics", "pga_wmmse"))
     records += summaries(args.ablation / "full/eval", args.ablation.name, args.ablation / "full/timing", ("mlp_physics",))
-    records += summaries(args.ppo / "full/eval", args.ppo.name, args.ppo / "full/timing", ("ppo_mlp",))
     for path in sorted(args.runs.glob("seed_*/*/eval")):
         method = path.parent.name
         samples = summaries(path, args.batch_id, path.parent / "timing", (method,))
