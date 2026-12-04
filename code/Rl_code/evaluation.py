@@ -27,6 +27,7 @@ from common.logger import write_csv
 from common.plotter import plot_run
 from common.run_manager import RunDir, algo_tag, results_root
 from common.seed import resolve_device, set_global_seed
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes
 from common.timer import Timer, fmt_hms
 from envs import CovertMAEnv
 
@@ -48,8 +49,8 @@ def _sync(device: torch.device) -> None:
 
 def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes: int,
                    device: torch.device, seed_base: int | None = None, timing: bool = True,
-                   do_tune: bool = True) -> dict:
-    """Chạy n_episodes ở một điểm (p_max, mu_a). Trả về dict metric."""
+                   do_tune: bool = True, slot_report: list[dict] | None = None) -> dict:
+    """Trả metric tổng hợp và điền báo cáo theo slot nếu được yêu cầu."""
     ev = cfg["eval"]
     seed_base = int(ev.get("eval_seed_base", 100000)) if seed_base is None else int(seed_base)
     B = max(1, min(int(ev.get("eval_batch", 50)), int(n_episodes)))
@@ -65,6 +66,9 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     if hasattr(policy, "begin_point"):
         policy.begin_point(env, point)
     covert_metric = ev.get("rate_metric", "covert") == "covert"
+    slot_totals = None
+    if slot_report is not None:
+        slot_totals = torch.zeros((env.N_s, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
 
     # eval.timing_warmup_ep (mặc định 0): số lượt batch chạy TRƯỚC (seed seed_base-1, -2, ...) rồi bỏ toàn bộ
     # số đo -> loại thời gian khởi động CUDA/cvxpy khỏi inference_time_ms. Chỉ dùng cho lần đo thời gian
@@ -86,7 +90,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             policy.reset_episode(env)
         accR = torch.zeros(B, dtype=torch.float64, device=device)
         accRraw = torch.zeros(B, dtype=torch.float64, device=device)
-        for _ in range(env.N_s):
+        for slot in range(env.N_s):
             if timing:
                 _sync(device)
             t0 = time.perf_counter()
@@ -102,6 +106,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
                     obs, r, c, done, info = env.step(ctrl)
             bf_time += env.last_bf_time if timing else 0.0
             n_inst_steps += B
+            if slot_totals is not None and j >= 0:
+                slot_totals[slot] += sum_rates_across_episodes(info, s)
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
             accRraw += info["R_sum"]
@@ -149,6 +155,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()
+    if slot_report is not None:
+        slot_report.extend(slot_rate_rows(slot_totals, n_episodes))
     return out
 
 
@@ -230,16 +238,21 @@ def run_info(cfg: dict, run: RunDir) -> dict:
 
 def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
                      train_time_s: float = 0.0, extra: dict | None = None) -> dict:
-    """Đánh giá cuối: ghi eval_sweep.csv + summary.csv, cập nhật leaderboard, vẽ hình run."""
+    """Đánh giá cuối, kèm CSV theo slot cho các cấu hình MONET."""
     pts, skey = _points(cfg)
     n_ep = int(cfg["eval"].get("n_eval_ep_final", 200))
     skey = (skey[0], skey[1], ())
     keys = list(dict.fromkeys([_point_key(p) for p in pts] + [skey]))
     res: dict = {}
+    slot_reports = {}
+    report_by_slot = cfg.get("monet", {}).get("enabled", False)
     t0 = time.perf_counter()
     for i, key in enumerate(keys):
         p, mu, sets = key
-        res[key] = evaluate_point(_cfg_for(cfg, sets), policy, p, mu, n_ep, device)
+        slot_report = [] if report_by_slot else None
+        res[key] = evaluate_point(_cfg_for(cfg, sets), policy, p, mu, n_ep, device, slot_report=slot_report)
+        if slot_report is not None:
+            slot_reports[key] = slot_report
         m = res[key]
         tag = "".join(f", {k.split('.')[-1]}={v:g}" for k, v in sets)
         safe_print(f"  [eval {i + 1}/{len(keys)}] p_max={p:g} dBm, mu={mu:g}{tag}: R_bar={m['R_bar']:.4f} "
@@ -255,6 +268,16 @@ def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
         rows.append({**info, "sweep": p["sweep"], "x": p["x"], "p_max_dBm": p["p_max_dBm"],
                      "mu_a_eval": p["mu_a"], **m})
     write_csv(run.path / "eval_sweep.csv", rows)
+    if report_by_slot:
+        slot_points = pts
+        if all(_point_key(p) != skey for p in pts):
+            slot_points = pts + [{"sweep": "summary", "x": skey[0], "p_max_dBm": skey[0], "mu_a": skey[1]}]
+        slot_rows = [
+            {**info, "sweep": p["sweep"], "x": p["x"], "p_max_dBm": p["p_max_dBm"],
+             "mu_a_eval": p["mu_a"], **slot}
+            for p in slot_points for slot in slot_reports[_point_key(p)]
+        ]
+        write_csv(run.path / "sum_rate_by_slot.csv", slot_rows)
     sm = res[skey]
     summary = {**info, **sm, "p_max_dBm": skey[0], "train_time_s": float(train_time_s),
                "eval_time_s": eval_time, **(extra or {})}

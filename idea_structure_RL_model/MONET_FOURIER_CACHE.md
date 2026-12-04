@@ -23,4 +23,6 @@ python code/Rl_code/evaluate_fourier_cache.py --checkpoint-dir $assets --out res
 python code/Rl_code/evaluate_fourier_cache.py --checkpoint-dir $assets --out results/fourier_cache_timing --timing --episodes 10 --batch 1 --seed-base 200000
 ```
 
+File `sum_rate_by_slot.csv` báo kết quả tại từng chỉ số slot, lấy trung bình qua các episode tại đúng chỉ số đó. `sum_rate` là tổng `log2(1 + SINR)` qua các user, tính bằng bit/s/Hz. `covert_sum_rate` tính thêm phần thời gian còn lại sau di chuyển và gán 0 cho slot vi phạm covert. `viol_rate` là tỷ lệ vi phạm tại chỉ số slot tương ứng. Đánh giá cuối của các baseline MONET cũng xuất cùng ba cột cho từng điểm quét.
+
 Lệnh đầu ghi rate và tỷ lệ vi phạm trên hai điều kiện. Lệnh thứ hai đo độ trễ ở điều kiện chuẩn, CPU một luồng, batch 1, bỏ một episode warm-up khỏi số độ trễ. Mỗi lệnh yêu cầu một thư mục output mới. `manifest.json` lưu SHA-256 của các checkpoint để đối chiếu.

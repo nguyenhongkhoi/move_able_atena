@@ -10,6 +10,7 @@ from common.config_manager import load_config
 from common.logger import write_csv
 from common.paths import RL_CODE_DIR
 from common.seed import resolve_device
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes
 from envs import CovertMAEnv
 from networks.fourier_cache_motion import FourierCachePolicy
 
@@ -32,13 +33,13 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
     env.profile_ap = env.timing = timing
     policy = FourierCachePolicy(env, checkpoints)
     rows, times = [], []
-    slot_totals = torch.zeros(env.N_s, dtype=torch.float64, device=device)
+    slot_totals = torch.zeros((env.N_s, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
     warmup = int(timing)
     for index in range(-warmup, episodes // batch):
         seed = seed_base + index
         obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
         rates, violations, displacements = [], [], []
-        for _ in range(env.N_s):
+        for slot in range(env.N_s):
             obs_time = env.last_obs_time
             start = time.perf_counter()
             action = policy.act(env, obs)
@@ -46,6 +47,8 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
             obs, _, _, _, info = env.step_controls(**action)
             if timing and index >= 0:
                 times.append(1000. * (obs_time + policy_time + env.last_ap_step_time))
+            if index >= 0:
+                slot_totals[slot] += sum_rates_across_episodes(info)
             rates.append(info["R_sum_covert"])
             violations.append(info["viol"])
             displacements.append(info["disp_max"])
@@ -53,7 +56,6 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
             continue
         slot_rates = torch.stack(rates, dim=1)
         rate = slot_rates.mean(dim=1)
-        slot_totals += slot_rates.sum(dim=0)
         viol = torch.stack(violations, dim=1).double().mean(dim=1)
         displacement = torch.stack(displacements, dim=1)
         hold = (displacement <= 1e-9).double().mean(dim=1)
@@ -72,10 +74,7 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
         latency = torch.tensor(times, dtype=torch.float64)
         summary.update(mean_ms=latency.mean().item(), median_ms=latency.quantile(.5).item(),
                        p95_ms=latency.quantile(.95).item(), timing_slots=len(times))
-    by_slot = [
-        dict(condition=condition, slot=slot, episodes=len(rows), covert_sum_rate=value)
-        for slot, value in enumerate((slot_totals / len(rows)).tolist(), start=1)
-    ]
+    by_slot = slot_rate_rows(slot_totals, len(rows), condition=condition)
     return summary, rows, by_slot
 
 
@@ -109,7 +108,9 @@ def main():
         summaries.append(summary)
         slot_rates.extend(by_slot)
     write_csv(args.out / "summary.csv", summaries)
-    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rates)
+    write_csv(args.out / "sum_rate_by_slot.csv", slot_rates)
+    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rates,
+              fieldnames=("condition", "slot", "episodes", "covert_sum_rate"))
 
 
 if __name__ == "__main__":
