@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import fields
+from typing import Callable
 
 import torch
 
@@ -46,7 +48,8 @@ def _resolve_device(device) -> torch.device:
 class CovertMAEnv:
     """Xem docstring module."""
 
-    def __init__(self, cfg: dict, n_envs: int | None = None, device=None, seed: int = 0) -> None:
+    def __init__(self, cfg: dict, n_envs: int | None = None, device=None, seed: int = 0, *,
+                 sampling_device: torch.device | str | None = None) -> None:
         self.cfg = cfg
         s, tcfg, pcfg = cfg["system"], cfg["time"], cfg["power"]
         bcfg, rcfg, ccfg = cfg["beamforming"], cfg["repair"], cfg["csi"]
@@ -55,11 +58,12 @@ class CovertMAEnv:
         self.antenna_mode = ecfg.get("antenna_mode", "ma")
         self.device = _resolve_device(device if device is not None else
                                       (cfg.get("runtime") or {}).get("device", "auto"))
+        self.sampling_device = self.device if sampling_device is None else torch.device(sampling_device)
         self.B = int(n_envs if n_envs is not None else ecfg.get("n_envs", 1))
 
         # ---- hệ thống
         self.N, self.K = int(s["N"]), int(s["K"])
-        self.sampler = ChannelSampler(cfg, self.device)
+        self.sampler = ChannelSampler(cfg, self.sampling_device)
         self.L = self.sampler.L
         self.A = float(s["region_A"])
         self.d_min = float(s["d_min"])
@@ -94,7 +98,7 @@ class CovertMAEnv:
         # Ưu tiên hơn mu_a_train_range. Lý do: run 132252 rút U[0,0.35] nên mu_a = 0 gần như không bao giờ
         # xuất hiện đúng, và khoảng Lambda [0,0.05) gộp mu_a≈0 (không cần margin) với mu_a≈0.04 (cần >15 dB).
         vals = ccfg.get("mu_a_train_values")
-        self.mu_a_train_values = (torch.tensor([float(x) for x in vals], dtype=torch.float64, device=self.device)
+        self.mu_a_train_values = (torch.tensor([float(x) for x in vals], dtype=torch.float64, device=self.sampling_device)
                                   if vals else None)
         self.mu_a_scale = float(ccfg.get("mu_a_obs_scale", 0.35))
         # F1 (mu_robust, 2026-11-07): cost CMDP
@@ -105,7 +109,7 @@ class CovertMAEnv:
             raise ValueError(f"cmdp.cost_type={self.cost_type} (relative | indicator)")
         self.warden_err_mode = self.sampler.warden_err_mode
 
-        self.gen = torch.Generator(device=self.device)
+        self.gen = torch.Generator(device=self.sampling_device)
         self.gen.manual_seed(int(seed))
         self.fpa_positions = fpa_grid(self.N, self.A, float(s.get("fpa_spacing", 0.5)), self.device)
 
@@ -114,6 +118,18 @@ class CovertMAEnv:
         # đo thời gian phía AP (beamforming + rescaling) khi đánh giá -> inference_time_ms
         self.timing = False
         self.last_bf_time = 0.0
+        self.profile_ap = False
+        self.last_obs_time = 0.0
+        self.last_ap_step_time = 0.0
+        self.bootstrap_cqi_mmse = bool(ecfg.get("bootstrap_cqi_mmse", True))
+        self.frozen_beamformer = None
+        if self.itf["bf_mode"] == "learned":
+            from networks.neural_beamforming import load_frozen_beamformer
+
+            checkpoint = ecfg.get("frozen_beamformer_checkpoint")
+            if not checkpoint:
+                raise ValueError("Missing frozen beamformer checkpoint")
+            self.frozen_beamformer = load_frozen_beamformer(checkpoint, self.N, self.K, self.device)
         # phương án A: thêm gradient của rate ước lượng theo vị trí vào state (chỉ obs_mode proposed)
         self.obs_grad = bool(ecfg.get("obs_grad", True)) and self.itf["obs_mode"] == "proposed"
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
@@ -140,7 +156,7 @@ class CovertMAEnv:
         if self.monet:
             self._monet_init(mc)
         if self.data_jamming:
-            self.data_gen = torch.Generator(device=self.device)
+            self.data_gen = torch.Generator(device=self.sampling_device)
             self.data_gen.manual_seed(int(seed) ^ 0x4A414D)
         self._dims()
 
@@ -198,7 +214,7 @@ class CovertMAEnv:
         (tác giả 2026-12-01: phải jam lúc train thì agent mới học được cách tránh active warden);
         ngược lại dùng monet.P_J_dBm cố định (đánh giá / sweep P_J; null = không jam).
         """
-        mc, B, dev, g = self.mon_cfg, self.B, self.device, self.gen
+        mc, B, dev, g = self.mon_cfg, self.B, self.sampling_device, self.gen
         Ns, Tb, nB, L, L0 = self.N_s, self.T_b, self.n_blocks, self.L, self.sampler.Lw
         f64 = torch.float64
         mask0 = self.geo.path_mask[0]                                         # [L]
@@ -391,7 +407,7 @@ class CovertMAEnv:
         - keep_positions: None -> time.keep_positions. Episode đầu luôn từ lưới FPA
           (tác giả chốt); các episode sau giữ vị trí cuối episode trước.
         """
-        B, dev = self.B, self.device
+        B, dev = self.B, self.sampling_device
         if seed is not None:
             self.gen.manual_seed(int(seed))
             if self.data_jamming:
@@ -421,17 +437,31 @@ class CovertMAEnv:
             # train (p_max_dBm = None): P_J rút đều theo dBm mỗi instance để agent học với mọi mức jam
             self._monet_episode(train=p_max_dBm is None)
 
+        if self.sampling_device != self.device:
+            self.p_max_dBm = self.p_max_dBm.to(self.device)
+            self.p_max = self.p_max.to(self.device)
+            for samples in (self.geo, self.blocks):
+                for field in fields(samples):
+                    value = getattr(samples, field.name)
+                    setattr(samples, field.name, value.to(self.device))
+            if self.mon is not None:
+                self.mon = {key: value.to(self.device) for key, value in self.mon.items()}
+
         keep =self.keep_positions_default if keep_positions is None else keep_positions
         if (self.T is None or not keep or self.antenna_mode == "fpa" or self.T.shape[0] != B):
             self.T = self.fpa_positions[None].expand(B, -1, -1).clone()
         self.t = 0
-        # CQI ban đầu: SINR ước lượng với MMSE (mu_ref) đã rescale tại T^0 [Đề xuất]
-        est = self.est_model(normalize_users=True)
-        a0 = torch.zeros(B, dtype=torch.float64, device=dev)
-        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
-        W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
-        self.W_prev = W
-        self.cqi = sinr(est["Hc"], W)
+        if self.bootstrap_cqi_mmse:
+            # CQI ban đầu dùng SINR ước lượng của MMSE (mu_ref) sau khi co tại T^0.
+            est = self.est_model(normalize_users=True)
+            a0 = torch.zeros(B, dtype=torch.float64, device=self.device)
+            W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], self.mu_mmse(est, a0), self.p_max)
+            W, _ = self.chi_rescale(W0, est, torch.full_like(self.p_max, self.p_th))
+            self.W_prev = W
+            self.cqi = sinr(est["Hc"], W)
+        else:
+            self.W_prev = torch.zeros(B, self.N, self.K, dtype=torch.complex128, device=self.device)
+            self.cqi = torch.zeros(B, self.K, dtype=torch.float64, device=self.device)
         return self._obs()
 
     # ------------------------------------------------------------------ kênh
@@ -528,22 +558,45 @@ class CovertMAEnv:
         return torch.where(n < self.move_deadzone * self.dmax, torch.zeros_like(d), d)
 
     def step(self, action: torch.Tensor):
-        return self.step_controls(**self.action_to_controls(action))
+        if not self.profile_ap:
+            return self.step_controls(**self.action_to_controls(action))
+        self._sync()
+        start = time.perf_counter()
+        controls = self.action_to_controls(action)
+        self._sync()
+        decode_time = time.perf_counter() - start
+        result = self.step_controls(**controls)
+        self.last_ap_step_time += decode_time
+        return result
 
     # ------------------------------------------------------------------ một slot
+    def _true_slot_sinr_and_leakage(self, positions: torch.Tensor, W: torch.Tensor, est: dict):
+        tr = self.truth(positions)
+        h0_true = tr["h0"]
+        if self.warden_err_mode == "worst":
+            dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
+            h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
+        noise = self.user_noise(oracle=True)
+        return sinr(tr["Hc"], W, noise=noise), leakage_true(W, h0_true), tr["Hc"], noise
+
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
                       a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
                       rescale: bool | None = None, bf_mode: str | None = None,
-                      W_fixed: torch.Tensor | None = None):
+                      W_fixed: torch.Tensor | None = None,
+                      beamformer: Callable[[dict], torch.Tensor] | None = None):
         """Thực hiện một slot với điều khiển tường minh.
 
         - T_raw: vị trí thô mong muốn [B,N,2] (None = giữ nguyên); luôn đi qua chiếu + Δmax + repair.
         - W_raw: beamformer từ action (bf_mode raw) -> chỉ chiếu (C1).
         - W_fixed: beamformer do baseline tự tính (vd PDA) -> chiếu (C1).
+        - beamformer: tính W từ kênh ước lượng tại vị trí đã chiếu, dùng lại cùng mô hình kênh cho chi.
         - a_mu: [-1,1] -> mu_w (mặc định 0 -> mu_ref); margin_db: [0, m_max] (mặc định 0).
         - rescale: None -> theo interface.
         """
         assert self.t < self.N_s, "Episode đã kết thúc, gọi reset()"
+        if self.profile_ap:
+            self._sync()
+            ap_start = time.perf_counter()
         B, dev = self.B, self.device
         T_prev = self.T
         # 1) Vị trí: chiếu vào M, Δmax, repair [Của tôi, Sec. 5.2]
@@ -567,6 +620,10 @@ class CovertMAEnv:
             W0 = project_power(W_fixed.to(torch.complex128), self.p_max)
         elif W_raw is not None:
             W0 = project_power(W_raw.to(torch.complex128), self.p_max)
+        elif beamformer is not None:
+            W0 = project_power(beamformer(est).to(torch.complex128), self.p_max)
+        elif mode == "learned" and self.frozen_beamformer is not None:
+            W0 = project_power(self.frozen_beamformer(self, est), self.p_max)
         elif mode == "wmmse":
             W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
                        self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
@@ -586,17 +643,14 @@ class CovertMAEnv:
         if self.timing:
             self._sync()
             self.last_bf_time = time.perf_counter() - t_bf0
+        if self.profile_ap:
+            self._sync()
+            self.last_ap_step_time = time.perf_counter() - ap_start
 
         # 4) Đánh giá trên kênh THẬT [Eq. (9)–(11)]
-        tr = self.truth(T_new)
-        h0_true = tr["h0"]
-        if self.warden_err_mode == "worst":
-            dg = worst_case_dg0(W, est["g_hat"][:, 0], tr["F0"], est["eps_g"], self.geo.path_mask[0])
-            h0_true = torch.einsum("bln,bl->bn", tr["F0"].conj(), est["g_hat"][:, 0] + dg)
-        gam = sinr(tr["Hc"], W, noise=self.user_noise(oracle=True))
+        gam, P_true, _, _ = self._true_slot_sinr_and_leakage(T_new, W, est)
         rate = torch.log2(1.0 + gam).sum(-1)
         R_sum = eta * rate
-        P_true = leakage_true(W, h0_true)
         P_bar = self.robust_amp(W, est) ** 2
         c3_ok = P_bar <= self.p_th * (1.0 + 1e-6)
 
@@ -650,6 +704,9 @@ class CovertMAEnv:
     # ------------------------------------------------------------------ observation
     def _obs(self) -> torch.Tensor:
         """Observation tại đầu slot kế tiếp (02_mdp_design.md mục 5)."""
+        if self.profile_ap:
+            self._sync()
+            obs_start = time.perf_counter()
         B = self.B
         est = self.estimates()                                   # block hiện tại, vị trí T^{t-1}
         sqb = torch.sqrt(self.geo.beta).clamp_min(1e-300)        # [B,K+1]
@@ -714,6 +771,9 @@ class CovertMAEnv:
             parts.append(self.user_noise().log())
         obs = torch.cat(parts, dim=-1).float()
         assert obs.shape[-1] == self.obs_dim, (obs.shape, self.obs_dim)
+        if self.profile_ap:
+            self._sync()
+            self.last_obs_time = time.perf_counter() - obs_start
         return obs
 
     # ------------------------------------------------------------------ tiện ích
