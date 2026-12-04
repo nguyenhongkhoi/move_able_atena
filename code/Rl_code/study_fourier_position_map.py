@@ -109,7 +109,7 @@ class MappedMotion(ProposedMotion):
         score, _ = self.score(env, raw, extra=True)
         return raw, score.masked_fill(~hits, -torch.inf)
 
-    def act(self, env, obs):
+    def baseline(self, env, obs):
         gradient, _, _, _, shortlist = self.build_shortlist(env, obs)
         self.map.begin_slot(env)
         results = [self.score(env, raw) for raw in shortlist]
@@ -121,6 +121,10 @@ class MappedMotion(ProposedMotion):
         self.requests += env.B * len(shortlist)
         self.hits += hits.sum()
         self.slots += env.B
+        return gradient, original, best, hits
+
+    def act(self, env, obs):
+        gradient, original, best, hits = self.baseline(env, obs)
         if self.variant == "cache_exact":
             return {"T_raw": original}
         if self.variant == "cache_explore":

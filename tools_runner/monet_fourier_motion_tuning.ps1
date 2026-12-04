@@ -4,8 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Ranker,
     [Parameter(Mandatory=$true)][string]$Previous,
     [Parameter(Mandatory=$true)][string]$Baseline,
-    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit')][string]$Variant = 'all',
-    [ValidateSet('tuning','fallback','map')][string]$Stage = 'tuning'
+    [ValidateSet('all','fixed_candidates','learned_steps','lookahead_gate','curvature_gate','cache_exact','cache_explore','cache_revisit','oracle_inventory','rollout_proposer')][string]$Variant = 'all',
+    [ValidateSet('tuning','fallback','map','rollout')][string]$Stage = 'tuning'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +25,7 @@ $stages = @{
     tuning = @{study='code/Rl_code/study_fourier_motion_tuning.py'; variants=@('fixed_candidates','learned_steps')}
     fallback = @{study='code/Rl_code/study_fourier_fallback.py'; variants=@('lookahead_gate','curvature_gate')}
     map = @{study='code/Rl_code/study_fourier_position_map.py'; variants=@('cache_exact','cache_explore','cache_revisit')}
+    rollout = @{study='code/Rl_code/study_fourier_rollout_candidates.py'; variants=@('oracle_inventory','rollout_proposer')}
 }
 $study = $stages[$Stage].study
 $variants = $stages[$Stage].variants
@@ -75,7 +76,9 @@ try {
         if ($job.ExitCode -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one Fourier worker failed; see its log' }
-    $timing = if ($Stage -eq 'map') {
+    $timing = if ($Stage -eq 'rollout') {
+        @('--checkpoint',(Join-Path $repo 'full/rollout_proposer/rollout_round2.pt'),'--out','timing')
+    } elseif ($Stage -eq 'map') {
         @('--timing','--out','timing')
     } elseif ($Stage -eq 'fallback') {
         @('--checkpoints',(Join-Path $repo 'full'),'--out','timing')
