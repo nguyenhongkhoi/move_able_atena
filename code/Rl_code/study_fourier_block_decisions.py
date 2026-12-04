@@ -123,6 +123,10 @@ def features(policy, obs):
     return policy.ranker.normalizer.normalize(obs)
 
 
+def blocks_to_run(env, args):
+    return min(env.n_blocks, args.max_blocks) if args.max_blocks is not None else env.n_blocks
+
+
 def audit(args, device):
     rows, totals = [], []
     for condition in args.condition or CONDITIONS:
@@ -132,7 +136,7 @@ def audit(args, device):
             env = environment(args.checkpoint_dir, condition, args.batch, device)
             policy = FourierCachePolicy(env, args.checkpoint_dir)
             obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
-            for block in range(env.n_blocks):
+            for block in range(blocks_to_run(env, args)):
                 outcomes, reference = branch_returns(env, policy, obs)
                 collected.append(outcomes.cpu())
                 for instance, alternatives in enumerate(outcomes.tolist()):
@@ -172,7 +176,7 @@ def train(args, device):
             policy = FourierCachePolicy(env, args.checkpoint_dir)
             obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
             with torch.no_grad():
-                while env.t < env.N_s:
+                for _ in range(blocks_to_run(env, args)):
                     state = features(policy, obs)
                     outcomes, reference = branch_returns(env, policy, obs)
                     inputs.append(state)
@@ -218,7 +222,7 @@ def validate(args, device):
                 seed = args.seed_base + index
                 obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
                 blocks = []
-                for _ in range(env.n_blocks):
+                for _ in range(blocks_to_run(env, args)):
                     start = time.perf_counter()
                     choices = (model.choice(features(policy, obs)) if method == "block_ranker"
                                else torch.zeros(env.B, dtype=torch.long, device=device))
@@ -270,12 +274,15 @@ def main():
     parser.add_argument("--batch", type=int)
     parser.add_argument("--seed-base", type=int)
     parser.add_argument("--model", type=Path)
+    parser.add_argument("--max-blocks", type=int, help="Limit pilot blocks per episode for a smoke run")
     parser.add_argument("--timing", action="store_true")
     args = parser.parse_args()
     if args.task == "validate" and not args.model:
         parser.error("--model is required for validation")
     if args.timing and args.task != "validate":
         parser.error("--timing is only used for validation")
+    if args.max_blocks is not None and args.max_blocks <= 0:
+        parser.error("--max-blocks must be positive")
     default_episodes, default_batch = (96, 24) if args.task == "train" else (200, 50)
     args.episodes = args.episodes if args.episodes is not None else (10 if args.timing else default_episodes)
     args.batch = args.batch if args.batch is not None else (1 if args.timing else default_batch)
