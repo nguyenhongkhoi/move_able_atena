@@ -1,0 +1,212 @@
+"""Evaluate frozen MONET policies over the Mao-style virtual AoD grid."""
+
+import argparse
+import math
+from pathlib import Path
+import sys
+
+import torch
+
+from common.config_manager import load_config
+from common.logger import read_csv, write_csv
+from common.paths import BASELINE_DIR
+from common.seed import resolve_device
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
+from envs import CovertMAEnv
+from evaluate_fourier_cache import CONFIG
+from networks.fourier_cache_motion import FourierCachePolicy
+from study_fourier_physics_features import make_ranker, rank_action
+
+sys.path.insert(0, str(BASELINE_DIR))
+from gs_full.policy import GSFullPolicy
+
+
+MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
+METHODS = ("fourier", "physics", "pga_wmmse")
+LABELS = {"fourier": "Fourier", "physics": "Fourier + physics", "pga_wmmse": "PGA–WMMSE"}
+EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mean", "changed_frac")
+
+
+def make_environment(args, method, mu, device):
+    cfg = load_config(CONFIG)
+    cfg["monet"]["virtual_aod_mu"] = mu
+    if method == "pga_wmmse":
+        cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
+            "pos_action": "pga_guided", "bf_mode": "wmmse", "use_margin": False,
+        })
+    else:
+        cfg["env"]["frozen_beamformer_checkpoint"] = str(
+            (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
+    env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
+    return env, cfg
+
+
+@torch.no_grad()
+def check_pairing(args, device):
+    physical, _ = make_environment(args, "fourier", None, device)
+    exact, _ = make_environment(args, "pga_wmmse", 0.0, device)
+    noisy, _ = make_environment(args, "physics", .35, device)
+    for env in (physical, exact, noisy):
+        env.reset(seed=args.seed_base, p_max_dBm=30., mu_a=0., keep_positions=False)
+    for env in (exact, noisy):
+        for key in ("rho_true", "g0_true", "eps_g", "gammaJ", "data_noise_true", "data_noise_est"):
+            torch.testing.assert_close(env.mon[key], physical.mon[key], rtol=0., atol=0.)
+        torch.testing.assert_close(env.blocks.g_true, physical.blocks.g_true, rtol=0., atol=0.)
+        torch.testing.assert_close(env.blocks.g_hat, physical.blocks.g_hat, rtol=0., atol=0.)
+    torch.testing.assert_close(exact.mon["rho_hat"], exact.mon["rho_true"][:, :1].expand_as(exact.mon["rho_hat"]),
+                               rtol=0., atol=0.)
+    error = noisy.mon["rho_hat"] - exact.mon["rho_hat"]
+    assert 0 < error.abs().amax().item() <= .35 + 1e-12
+    torch.testing.assert_close(noisy.mon["eps_rho"], torch.full_like(noisy.mon["eps_rho"], math.sqrt(2.) * .35))
+    print("PAIRING PASS: the true channels, gain errors and jam are identical", flush=True)
+
+
+@torch.no_grad()
+def evaluate_point(args, method, mu, device, ranker):
+    env, cfg = make_environment(args, method, mu, device)
+    policy = GSFullPolicy(cfg, device) if method == "pga_wmmse" else FourierCachePolicy(env, args.checkpoint_dir)
+    n_slots = env.N_s if args.slots is None else args.slots
+    if not 1 <= n_slots <= env.N_s:
+        raise ValueError("slots are outside the episode")
+    totals = torch.zeros((n_slots, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
+    rows = []
+    for batch in range(args.episodes // args.batch):
+        seed = args.seed_base + batch
+        obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
+        metrics = totals.new_zeros((args.batch, len(EPISODE_COLUMNS)))
+        for slot in range(n_slots):
+            changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
+            if method == "pga_wmmse":
+                obs, _, _, _, info = env.step(policy.act(env, obs))
+            else:
+                if method == "physics":
+                    action, changed = rank_action(env, policy, obs, ranker, method)
+                else:
+                    action = policy.act(env, obs)["T_raw"]
+                obs, _, _, _, info = env.step_controls(T_raw=action)
+            totals[slot] += sum_rates_across_episodes(info)
+            metrics += torch.stack((info["R_sum_covert"], info["viol"].double(), info["chi"],
+                                    info["eta_mov"], changed.double()), dim=1)
+        if not metrics.isfinite().all():
+            raise RuntimeError(f"Nonfinite metrics for {method}, mu={mu:g}, seed={seed}")
+        for instance, values in enumerate((metrics / n_slots).tolist()):
+            rows.append(dict(mu=mu, method=method, seed=seed, instance=instance, **dict(zip(EPISODE_COLUMNS, values))))
+        print(f"BATCH {method} mu={mu:.2f} {len(rows)}/{args.episodes}", flush=True)
+    means = {column: math.fsum(r[column] for r in rows) / len(rows) for column in EPISODE_COLUMNS}
+    summary = dict(mu=mu, method=method, episodes=len(rows), slots=n_slots, seed_base=args.seed_base,
+                   batch=args.batch, N=env.N, K=env.K, p_max_dBm=30, P_J_dBm=cfg["monet"]["P_J_dBm"],
+                   eps_rho=math.sqrt(2.) * mu, **means)
+    print(f"DONE_POINT {method} mu={mu:.2f} rate={means['mean_covert_sum_rate']:.6f} "
+          f"viol={means['viol_rate']:.4%} chi={means['chi_mean']:.6f}", flush=True)
+    return summary, rows, slot_rate_rows(totals, len(rows), mu=mu, method=method)
+
+
+def run_group(args):
+    if args.batch < 1 or args.episodes < 1 or args.episodes % args.batch:
+        raise ValueError("episodes must be a positive multiple of batch")
+    if not all(0 <= mu <= .35 for mu in args.mu):
+        raise ValueError("mu must be in [0, 0.35]")
+    device = resolve_device(args.device)
+    args.out.mkdir(parents=True, exist_ok=False)
+    if args.check_pairing:
+        check_pairing(args, device)
+    ranker = None
+    if "physics" in args.methods:
+        saved = torch.load(args.rankers, map_location=device, weights_only=True)
+        ranker = make_ranker(saved["input_dim"]).to(device).eval()
+        ranker.load_state_dict(saved["models"]["physics"])
+    summaries, episodes, by_slot = [], [], []
+    for mu in dict.fromkeys(args.mu):
+        for method in dict.fromkeys(args.methods):
+            summary, rows, slots = evaluate_point(args, method, mu, device, ranker)
+            summaries.append(summary)
+            episodes.extend(rows)
+            by_slot.extend(slots)
+            write_csv(args.out / "summary.csv", summaries)
+            write_csv(args.out / "episodes.csv", episodes)
+            write_slot_rate_report(args.out, by_slot)
+
+
+def paired_row(histories, method, mu, reference, reference_mu):
+    first = histories[(method, mu)]
+    second = histories[(reference, reference_mu)]
+    if first.keys() != second.keys():
+        raise ValueError("Methods did not evaluate the same episodes")
+    diff = torch.tensor([value - second[key] for key, value in first.items()], dtype=torch.float64)
+    generator = torch.Generator().manual_seed(0)
+    indices = torch.randint(diff.numel(), (4000, diff.numel()), generator=generator)
+    bootstrap = diff[indices].mean(dim=1)
+    return dict(method=method, mu=mu, reference=reference, reference_mu=reference_mu, episodes=diff.numel(),
+                delta=diff.mean().item(), ci_low=bootstrap.quantile(.025).item(), ci_high=bootstrap.quantile(.975).item())
+
+
+def plot_summary(rows, destination):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.5), layout="constrained")
+    for method, marker in zip(METHODS, ("o", "s", "^")):
+        points = [row for row in rows if row["method"] == method]
+        for ax, key, label in zip(axes, ("mean_covert_sum_rate", "chi_mean"),
+                                  ("Covert sum rate (bit/s/Hz)", r"Mean beam scaling $\chi$")):
+            ax.plot([r["mu"] for r in points], [r[key] for r in points], marker=marker, label=LABELS[method])
+            ax.set(xlabel=r"Maximum virtual AoD error $\mu$", ylabel=label, xticks=MU_GRID)
+            ax.grid(alpha=.25)
+    axes[0].legend(frameon=False)
+    fig.savefig(destination, dpi=200)
+    plt.close(fig)
+
+
+def merge_groups(args):
+    summaries = sorted((row for src in args.inputs for row in read_csv(src / "summary.csv")),
+                       key=lambda row: (row["mu"], METHODS.index(row["method"])))
+    episodes = [row for src in args.inputs for row in read_csv(src / "episodes.csv")]
+    slots = [row for src in args.inputs for row in read_csv(src / "sum_rate_by_slot.csv")]
+    if len(summaries) != len(MU_GRID) * len(METHODS) or {
+        (row["method"], row["mu"]) for row in summaries
+    } != {(method, mu) for method in METHODS for mu in MU_GRID}:
+        raise ValueError("Incomplete sweep or duplicate grid points")
+    histories = {}
+    for row in episodes:
+        values = histories.setdefault((row["method"], row["mu"]), {})
+        key = row["seed"], row["instance"]
+        if key in values:
+            raise ValueError("Duplicate episode")
+        values[key] = row["mean_covert_sum_rate"]
+    pairs = [paired_row(histories, method, mu, reference, mu) for mu in MU_GRID
+             for method, reference in (("physics", "fourier"), ("fourier", "pga_wmmse"), ("physics", "pga_wmmse"))]
+    pairs.extend(paired_row(histories, method, mu, method, 0.) for method in METHODS for mu in MU_GRID[1:])
+    write_csv(args.out / "summary.csv", summaries)
+    write_csv(args.out / "episodes.csv", episodes)
+    write_csv(args.out / "paired.csv", pairs)
+    write_slot_rate_report(args.out, slots)
+    plot_summary(summaries, args.out / "virtual_aod_sweep.png")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="task", required=True)
+    run = subparsers.add_parser("evaluate")
+    run.add_argument("--checkpoint-dir", required=True, type=Path)
+    run.add_argument("--rankers", required=True, type=Path)
+    run.add_argument("--out", required=True, type=Path)
+    run.add_argument("--device", default="cuda:0")
+    run.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
+    run.add_argument("--seed-base", type=int, default=200000)
+    run.add_argument("--episodes", type=int, default=100)
+    run.add_argument("--batch", type=int, default=20)
+    run.add_argument("--slots", type=int)
+    run.add_argument("--check-pairing", action="store_true")
+    run.set_defaults(func=run_group)
+    merge = subparsers.add_parser("merge")
+    merge.add_argument("--inputs", required=True, type=Path, nargs="+")
+    merge.add_argument("--out", required=True, type=Path)
+    merge.set_defaults(func=merge_groups)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

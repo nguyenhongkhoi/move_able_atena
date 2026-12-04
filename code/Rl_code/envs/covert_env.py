@@ -178,12 +178,18 @@ class CovertMAEnv:
         for k in ("v_w", "slot_s", "heading_std"):
             if mc.get(k) not in (None, 0, 0.0):
                 raise ValueError(f"monet.{k}: warden đứng yên (2026-12-01), không còn mô hình di chuyển")
+        virtual_aod_mu = mc.get("virtual_aod_mu")
+        if virtual_aod_mu is not None:
+            virtual_aod_mu = float(virtual_aod_mu)
+            if not math.isfinite(virtual_aod_mu) or virtual_aod_mu < 0:
+                raise ValueError("monet.virtual_aod_mu must be finite and nonnegative")
         self.mon_cfg = {
             "P_J_dBm": None if mc.get("P_J_dBm") is None else float(mc["P_J_dBm"]),
             "P_J_train_dBm": (None if mc.get("P_J_train_dBm") is None
                               else tuple(float(x) for x in mc["P_J_train_dBm"])),
             "eps_a_max": float(mc.get("eps_a_max", 0.02)),
             "c_a": float(mc.get("c_a", 0.02)),
+            "virtual_aod_mu": virtual_aod_mu,
             "delta0_max": float(mc.get("delta0_max", 0.1)),
             "c_g": float(mc.get("c_g", 0.1)),
             "xi_g": float(mc.get("xi_g", 0.0)),
@@ -234,15 +240,25 @@ class CovertMAEnv:
         # AoD (th, ph) thật của từng path warden: CỐ ĐỊNH trong episode (warden đứng yên)
         u = rand((B, L), g, dev)
         a0 = torch.stack([torch.arccos(1.0 - 2.0 * u), uniform((B, L), 0.0, math.pi, g, dev)], dim=-1)
-        # ước lượng ở mỗi lần training (đầu block j) = a0 + e_j, ||e_j|| <= eps_a (đều trong hình tròn)
-        r = eps_a[:, None, None] * torch.sqrt(rand((B, nB, L), g, dev))
-        pe = uniform((B, nB, L), 0.0, 2 * math.pi, g, dev)
-        ang_hat = a0[:, None] + torch.stack([r * torch.cos(pe), r * torch.sin(pe)], dim=-1)   # [B,nB,L,2]
+        u_radius = rand((B, nB, L), g, dev)
+        u_direction = rand((B, nB, L), g, dev)
         m4 = mask0[None, None, :, None]
         rho_true = (rho_of_angles(a0[:, None]) * m4).expand(B, Ns, L, 2)     # giống nhau mọi slot
-        rho_hat = rho_of_angles(ang_hat) * m4
+        virtual_mu = mc["virtual_aod_mu"]
+        if virtual_mu is None:
+            r = eps_a[:, None, None] * u_radius.sqrt()
+            pe = (2 * math.pi) * u_direction
+            ang_hat = a0[:, None] + torch.stack([r * pe.cos(), r * pe.sin()], dim=-1)
+            rho_hat = rho_of_angles(ang_hat) * m4
+            eps_rho = (mc["L_rho"] * eps_a)[:, None].expand(B, Ns)
+            aod_bound = {"eps_a": eps_a}
+        else:
+            # Reuse the same draws so changing the error model never shifts the gain RNG.
+            delta_rho = virtual_mu * (2.0 * torch.stack((u_radius, u_direction), dim=-1) - 1.0)
+            rho_hat = (rho_true[:, :1] + delta_rho) * m4
+            eps_rho = torch.full((B, Ns), math.sqrt(2.0) * virtual_mu, dtype=f64, device=dev)
+            aod_bound = {"virtual_aod_mu": torch.full_like(eps_a, virtual_mu)}
         tau = (torch.arange(Ns, device=dev) % Tb + 1).to(f64)                # [Ns]
-        eps_rho = (mc["L_rho"] * eps_a)[:, None].expand(B, Ns)               # (9): hằng theo slot
         # sai số gain warden: ||dg0^t|| <= eps_g^t = delta0(tau_t) ||g0^_j||, đều trong quả cầu R^{2 L0}
         bidx = torch.clamp(torch.arange(Ns, device=dev) // Tb, max=nB - 1)
         g0h = self.blocks.g_hat[:, :, 0]                                      # [B,nB,L]
@@ -258,8 +274,7 @@ class CovertMAEnv:
         gt[:, :, 1:] = gh[:, :, 1:] + (gt[:, :, 1:] - gh[:, :, 1:]) * sc[:, None, None, None]
         self.geo.rho_hat[:, 1:] = self.geo.rho[:, 1:]
         self.mon = {"rho_true": rho_true, "rho_hat": rho_hat, "eps_rho": eps_rho, "eps_g": eps_g,
-                    "g0_true": g0_true, "gammaJ": gJ, "nu": self.sampler.nu * sc, "tau": tau,
-                    "eps_a": eps_a}
+                     "g0_true": g0_true, "gammaJ": gJ, "nu": self.sampler.nu * sc, "tau": tau, **aod_bound}
         if self.data_jamming:
             # Dùng nhánh RNG riêng để pilot-only và full-duplex giữ cùng mẫu kênh AP.
             self.mon["data_noise_true"], self.mon["data_noise_est"] = self.sampler.sample_data_interference(
