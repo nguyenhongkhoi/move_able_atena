@@ -39,7 +39,8 @@ class Audit:
         self.out = args.out
         self.out.mkdir(parents=True, exist_ok=False)
         self.device = torch.device("cpu" if args.task == "latency" else "cuda:0")
-        self.runs = {name: unique(self.root / name, "*/*/summary.csv").parent
+        prefix = getattr(args, "source_prefix", "")
+        self.runs = {name: unique(self.root / (prefix + name), "*/*/summary.csv").parent
                      for name in ("rank_frozen", "rank_joint", "hold_adapt")}
         self.cfg = load_config(self.runs["rank_frozen"] / "config.yaml")
         self.base = CovertMAEnv(self.cfg, n_envs=1, device=self.device, seed=0).frozen_beamformer
