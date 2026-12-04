@@ -9,9 +9,15 @@
 **Tóm tắt luật cứng (chi tiết trong BAN_GIAO_PHIEN.md):**
 - KHÔNG kill/dừng tiến trình trên máy chạy khi người dùng chưa bảo; nếu được bảo thì chỉ theo PID launcher đã ghi.
   Các máy chạy DÙNG CHUNG với người khác — không đụng tiến trình, venv, Anaconda, watchdog, tường lửa, Radmin, sshd.
-- KHÔNG sửa code trên máy chạy; sửa ở máy code → commit → push branch `quantum-ppo` → máy chạy `git pull`.
+- KHÔNG sửa code trên máy chạy. Sửa ở máy code, commit và push nhánh thử nghiệm đã chọn, rồi checkout nhánh đó trên máy chạy.
 - KHÔNG xóa/ghi đè thư mục `results*` trên máy chạy (`evaluate.py` ghi đè run gốc nếu thiếu `--out`).
 - Git: commit đứng tên người dùng, KHÔNG thêm dòng attribution AI. Repo PUBLIC: không commit IP, user, key, bản thảo bài.
 - Trả lời người dùng bằng tiếng Việt, ngắn gọn; số liệu kèm nguồn ([CSV]/[LOG]); phân biệt số giữa run và số cuối.
-- Thay đổi mô hình/thiết kế: hỏi người dùng trước. Bài MONET: warden ĐỨNG YÊN, chỉ jam pha training; baseline = model cũ
-  giải bài mới (không dùng χ/Γ0 mới); trọng tâm = nhược điểm của mô hình cũ.
+- Thay đổi mô hình hoặc thiết kế theo phương án người dùng đã duyệt. Với thí nghiệm `monet_fd`, warden đứng yên và jam cả pilot lẫn mọi slot dữ liệu.
+- Sàng lọc biến thể MONET với N=6. Chỉ chạy N=4 và N=8 sau khi người dùng chốt phương án.
+
+## Danh mục thử nghiệm MONET
+
+- Trước khi đề xuất, viết code hoặc chạy phép thử MONET, tra `idea_structure_RL_model/DANH_MUC_THU_NGHIEM_MONET.md`. Đối chiếu phương pháp, tập ứng viên, đặc trưng, cách chấm, horizon và cấu hình đánh giá.
+- Nếu đã thử cùng thiết kế, dùng kết quả đã có. Khi chạy lại để xác nhận hoặc để tách một yếu tố, ghi cụ thể mục cũ, phần thay đổi và câu hỏi mới.
+- Ghi mục mới trước lúc chạy. Khi có kết quả, cập nhật trạng thái, run_id, đường dẫn CSV/LOG, cấu hình đối chứng và kết luận vào cùng dòng.
