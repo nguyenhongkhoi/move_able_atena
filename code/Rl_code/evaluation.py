@@ -27,7 +27,7 @@ from common.logger import write_csv
 from common.plotter import plot_run
 from common.run_manager import RunDir, algo_tag, results_root
 from common.seed import resolve_device, set_global_seed
-from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
 from common.timer import Timer, fmt_hms
 from envs import CovertMAEnv
 
@@ -277,7 +277,7 @@ def final_evaluation(cfg: dict, policy, run: RunDir, device: torch.device,
              "mu_a_eval": p["mu_a"], **slot}
             for p in slot_points for slot in slot_reports[_point_key(p)]
         ]
-        write_csv(run.path / "sum_rate_by_slot.csv", slot_rows)
+        write_slot_rate_report(run.path, slot_rows)
     sm = res[skey]
     summary = {**info, **sm, "p_max_dBm": skey[0], "train_time_s": float(train_time_s),
                "eval_time_s": eval_time, **(extra or {})}

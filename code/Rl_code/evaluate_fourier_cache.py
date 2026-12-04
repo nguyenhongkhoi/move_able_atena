@@ -10,7 +10,7 @@ from common.config_manager import load_config
 from common.logger import write_csv
 from common.paths import RL_CODE_DIR
 from common.seed import resolve_device
-from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
 from envs import CovertMAEnv
 from networks.fourier_cache_motion import FourierCachePolicy
 
@@ -108,9 +108,7 @@ def main():
         summaries.append(summary)
         slot_rates.extend(by_slot)
     write_csv(args.out / "summary.csv", summaries)
-    write_csv(args.out / "sum_rate_by_slot.csv", slot_rates)
-    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rates,
-              fieldnames=("condition", "slot", "episodes", "covert_sum_rate"))
+    write_slot_rate_report(args.out, slot_rates, legacy_labels=("condition",))
 
 
 if __name__ == "__main__":

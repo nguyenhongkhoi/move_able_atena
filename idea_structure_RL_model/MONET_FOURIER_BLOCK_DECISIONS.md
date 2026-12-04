@@ -23,6 +23,6 @@ Audit và train dùng dữ liệu riêng nên có thể chạy song song. Valida
 
 ## Quy ước báo rate
 
-File `sum_rate_by_slot.csv` lấy trung bình qua các episode tại từng chỉ số slot. Cột `sum_rate` cộng rate của tất cả user. Cột `covert_sum_rate` nhân thêm phần thời gian còn lại sau di chuyển và gán 0 cho slot vi phạm covert. Cột `viol_rate` báo tỷ lệ vi phạm tại slot đó. Các cột tốc độ dùng đơn vị bit/s/Hz. `mean_covert_sum_rate` trong bảng tổng hợp lấy trung bình qua mọi slot và episode.
+File `sum_rate_by_slot.csv` lấy trung bình qua các episode tại từng chỉ số slot. Chỉ số chính `sum_rate` là tổng tốc độ của tất cả user sau khi tính thời gian truyền còn lại và gán 0 cho slot vi phạm covert. Cột `viol_rate` báo tỷ lệ vi phạm và `unadjusted_sum_rate` giữ tốc độ trước hai bước hiệu chỉnh để chẩn đoán. Các cột tốc độ dùng đơn vị bit/s/Hz. `mean_covert_sum_rate` trong bảng tổng hợp lấy trung bình qua mọi slot và episode.
 
 Mao et al. dùng tổng rate qua user trong bài toán quasi-static, Eq. (7a). MONET giữ phép cộng qua user ở từng slot và báo thêm trung bình theo thời gian như một thống kê của quỹ đạo.

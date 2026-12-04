@@ -10,7 +10,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from common.logger import write_csv
-from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes
+from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
 from common.seed import resolve_device
 from evaluate_fourier_cache import make_environment
 from networks.fourier_cache_motion import FourierCachePolicy, movement, pick
@@ -274,9 +274,7 @@ def validate(args, device):
                                 win_fraction=(diff > 0).double().mean().item()))
     write_csv(args.out / "episodes.csv", rows)
     write_csv(args.out / "summary.csv", summaries)
-    write_csv(args.out / "sum_rate_by_slot.csv", slot_rows)
-    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rows,
-              fieldnames=("condition", "method", "slot", "episodes", "covert_sum_rate"))
+    write_slot_rate_report(args.out, slot_rows, legacy_labels=("condition", "method"))
     write_csv(args.out / "paired.csv", comparisons)
     if timings:
         write_csv(args.out / "latency.csv", timings)
