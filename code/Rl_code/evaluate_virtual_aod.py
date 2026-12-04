@@ -14,6 +14,7 @@ from common.paths import BASELINE_DIR
 from common.seed import resolve_device
 from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_episodes, write_slot_rate_report
 from envs import CovertMAEnv
+from evaluate import load_policy
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
@@ -33,7 +34,15 @@ EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mea
 def make_environment(args, method, mu, device):
     cfg = load_config(CONFIG)
     cfg["monet"]["virtual_aod_mu"] = mu
-    if method == "pga_wmmse":
+    if method == "ppo_mlp":
+        saved = load_config(args.ppo_run / "config.yaml")
+        if saved.get("algo") != "ppo_mlpm" or saved.get("experiment") != "monet_fd":
+            raise ValueError("Expected a MONET full-duplex PPO-MLP checkpoint")
+        if any(saved["system"][key] != cfg["system"][key] for key in ("N", "K")):
+            raise ValueError("Checkpoint dimensions differ from the reference grid")
+        for key in ("algo", "trainer", "env", "network", "ppo", "cmdp", "beamforming"):
+            cfg[key] = saved[key]
+    elif method == "pga_wmmse":
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
             "pos_action": "pga_guided", "bf_mode": "wmmse", "use_margin": False,
         })
@@ -68,8 +77,24 @@ def check_pairing(args, device):
 def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
     point = "nominal" if mu is None else f"{mu:.2f}"
-    policy = (GSFullPolicy(cfg, device) if method == "pga_wmmse"
-              else FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer))
+    env_step_policy = method in ("pga_wmmse", "ppo_mlp")
+    if method == "ppo_mlp":
+        policy = load_policy(cfg, args.ppo_run, args.ppo_checkpoint, device)
+        # Verify both true and estimated input channels, including the jam realizations.
+        reference, _ = make_environment(args, "physics", mu, device)
+        for scenario in (env, reference):
+            scenario.reset(seed=args.seed_base, p_max_dBm=30., mu_a=0., keep_positions=False)
+        for key, value in env.mon.items():
+            torch.testing.assert_close(value, reference.mon[key], atol=0., rtol=0.)
+        for key in ("g_true", "g_hat"):
+            torch.testing.assert_close(getattr(env.blocks, key), getattr(reference.blocks, key), atol=0., rtol=0.)
+        torch.testing.assert_close(env.T, reference.T, atol=0., rtol=0.)
+        del reference
+        print(f"PAIRING PASS ppo_mlp mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
+    elif method == "pga_wmmse":
+        policy = GSFullPolicy(cfg, device)
+    else:
+        policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
     timing = args.timing
     env.profile_ap = env.timing = timing
     durations = []
@@ -86,7 +111,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
             obs_time = env.last_obs_time if timing else 0.
             start = time.perf_counter() if timing else 0.
-            if method == "pga_wmmse":
+            if env_step_policy:
                 action = policy.act(env, obs)
             else:
                 if method in PHYSICS_METHODS:
@@ -94,7 +119,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 else:
                     action = policy.act(env, obs)["T_raw"]
             elapsed = time.perf_counter() - start if timing else 0.
-            if method == "pga_wmmse":
+            if env_step_policy:
                 obs, _, _, _, info = env.step(action)
             else:
                 obs, _, _, _, info = env.step_controls(T_raw=action)
@@ -242,7 +267,9 @@ def main():
     run.add_argument("--mlp-rankers", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")
-    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics"), default=METHODS)
+    run.add_argument("--ppo-run", type=Path)
+    run.add_argument("--ppo-checkpoint", default="best_model.pt")
+    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics", "ppo_mlp"), default=METHODS)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     run.add_argument("--seed-base", type=int, default=200000)
     run.add_argument("--episodes", type=int, default=100)
@@ -258,6 +285,8 @@ def main():
     merge.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     merge.set_defaults(func=merge_groups)
     args = parser.parse_args()
+    if args.task == "evaluate" and "ppo_mlp" in args.methods and args.ppo_run is None:
+        run.error("--ppo-run is required for ppo_mlp")
     args.func(args)
 
 
