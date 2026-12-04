@@ -8,7 +8,7 @@ import time
 
 import torch
 
-from common.config_manager import load_config
+from common.config_manager import load_config, save_yaml
 from common.logger import read_csv, write_csv
 from common.paths import BASELINE_DIR
 from common.seed import resolve_device
@@ -22,11 +22,20 @@ from study_fourier_physics_features import make_ranker, rank_action
 
 sys.path.insert(0, str(BASELINE_DIR))
 from gs_full.policy import GSFullPolicy
+from bsum_pda.policy import BSUMPDAPolicy
+from fpa_wmmse.policy import FPAWMMSEPolicy
 
 
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
 PHYSICS_METHODS = ("physics", "mlp_physics")
+CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3")
+SOLVER_METHODS = ("mao_ma_pda", "fpa_wmmse")
+ADDED_BASELINES = ("hung_ppo", "hung_td3", *SOLVER_METHODS)
+BASELINE_LABELS = {
+    "mao_ma_pda": ("bsum_pda", BSUMPDAPolicy),
+    "fpa_wmmse": ("fpa_wmmse", FPAWMMSEPolicy),
+}
 LABELS = {"fourier": "Fourier", "physics": "Fourier + physics", "pga_wmmse": "PGA–WMMSE"}
 EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mean", "changed_frac")
 
@@ -34,14 +43,32 @@ EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mea
 def make_environment(args, method, mu, device):
     cfg = load_config(CONFIG)
     cfg["monet"]["virtual_aod_mu"] = mu
-    if method == "ppo_mlp":
+    if method in CHECKPOINT_METHODS:
         saved = load_config(args.ppo_run / "config.yaml")
-        if saved.get("algo") != "ppo_mlpm" or saved.get("experiment") != "monet_fd":
-            raise ValueError("Expected a MONET full-duplex PPO-MLP checkpoint")
+        algo = "ppo_mlpm" if method == "ppo_mlp" else method + "_orig"
+        if saved.get("algo") != algo or saved.get("experiment") != "monet_fd" or saved.get("seed") != args.train_seed:
+            raise ValueError(f"Expected full-duplex {algo}, seed {args.train_seed}")
         if any(saved["system"][key] != cfg["system"][key] for key in ("N", "K")):
             raise ValueError("Checkpoint dimensions differ from the reference grid")
         for key in ("algo", "trainer", "env", "network", "ppo", "cmdp", "beamforming"):
             cfg[key] = saved[key]
+        if method == "hung_td3":
+            cfg["td3"] = saved["td3"]
+    elif method in SOLVER_METHODS:
+        name, _ = BASELINE_LABELS[method]
+        saved = load_config(BASELINE_DIR / "configs" / f"{name}.yaml")
+        cfg["algo"], cfg["trainer"], cfg["env"], cfg[name] = method, "none", saved["env"], saved[name]
+        cfg["env"].update(obs_grad=False, obs_target=False)
+        cfg["env"]["interface_overrides"] = dict(use_margin=False)
+        if method == "mao_ma_pda":
+            cfg["env"]["interface_overrides"]["rescale"] = False
+            # The smoke run checks the protocol and solver with a short iteration budget.
+            if args.slots is not None:
+                cfg["bsum"].update(M_max=1, S_max=5, slot_pda_iters=5)
+        else:
+            cfg["time"]["keep_positions"] = False
+            cfg["eval"].update(eval_seed_base=args.seed_base, eval_batch=20,
+                               tune_seed_offset=1_000_000, n_tune_ep=args.tune_episodes)
     elif method == "pga_wmmse":
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
             "pos_action": "pga_guided", "bf_mode": "wmmse", "use_margin": False,
@@ -77,11 +104,23 @@ def check_pairing(args, device):
 def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
     point = "nominal" if mu is None else f"{mu:.2f}"
-    env_step_policy = method in ("pga_wmmse", "ppo_mlp")
-    if method == "ppo_mlp":
+    env_step_policy = method in ("pga_wmmse", *CHECKPOINT_METHODS)
+    if method in CHECKPOINT_METHODS:
         policy = load_policy(cfg, args.ppo_run, args.ppo_checkpoint, device)
+    elif method in SOLVER_METHODS:
+        _, factory = BASELINE_LABELS[method]
+        policy = factory(cfg, device)
+        env.skip_obs_features = not policy.needs_obs
+        if method == "fpa_wmmse":
+            policy.tune(cfg, {"p_max_dBm": 30., "mu_a": 0.}, device)
+            cfg["fpa_wmmse"]["selected_a_mu"] = policy.a_mu
+    elif method == "pga_wmmse":
+        policy = GSFullPolicy(cfg, device)
+    else:
+        policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
-        reference, _ = make_environment(args, "physics", mu, device)
+        reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
             scenario.reset(seed=args.seed_base, p_max_dBm=30., mu_a=0., keep_positions=False)
         for key, value in env.mon.items():
@@ -90,11 +129,12 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             torch.testing.assert_close(getattr(env.blocks, key), getattr(reference.blocks, key), atol=0., rtol=0.)
         torch.testing.assert_close(env.T, reference.T, atol=0., rtol=0.)
         del reference
-        print(f"PAIRING PASS ppo_mlp mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
-    elif method == "pga_wmmse":
-        policy = GSFullPolicy(cfg, device)
-    else:
-        policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
+        print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
+    checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS):
+        cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
+                                      checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base)
+        save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
     durations = []
@@ -103,15 +143,18 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         raise ValueError("slots are outside the episode")
     totals = torch.zeros((n_slots, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
     rows = []
+    columns = (*EPISODE_COLUMNS, "mean_raw_sum_rate")
     for batch in range(-int(timing), args.episodes // args.batch):
         seed = args.seed_base + batch
+        if hasattr(policy, "reset_episode"):
+            policy.reset_episode(env)
         obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
-        metrics = totals.new_zeros((args.batch, len(EPISODE_COLUMNS)))
+        metrics = totals.new_zeros((args.batch, len(columns)))
         for slot in range(n_slots):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
             obs_time = env.last_obs_time if timing else 0.
             start = time.perf_counter() if timing else 0.
-            if env_step_policy:
+            if env_step_policy or method in SOLVER_METHODS:
                 action = policy.act(env, obs)
             else:
                 if method in PHYSICS_METHODS:
@@ -121,6 +164,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             elapsed = time.perf_counter() - start if timing else 0.
             if env_step_policy:
                 obs, _, _, _, info = env.step(action)
+            elif method in SOLVER_METHODS:
+                obs, _, _, _, info = env.step_controls(**action)
             else:
                 obs, _, _, _, info = env.step_controls(T_raw=action)
             if batch < 0:
@@ -129,24 +174,28 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 durations.append(1000. * (obs_time + elapsed + env.last_ap_step_time))
             totals[slot] += sum_rates_across_episodes(info)
             metrics += torch.stack((info["R_sum_covert"], info["viol"].double(), info["chi"],
-                                    info["eta_mov"], changed.double()), dim=1)
+                                    info["eta_mov"], changed.double(), info["R_sum"]), dim=1)
         if batch < 0:
             continue
         if not metrics.isfinite().all():
             raise RuntimeError(f"Nonfinite metrics for {method}, mu={mu:g}, seed={seed}")
         for instance, values in enumerate((metrics / n_slots).tolist()):
-            rows.append(dict(mu=mu, method=method, seed=seed, instance=instance, **dict(zip(EPISODE_COLUMNS, values))))
+            rows.append(dict(mu=mu, method=method, train_seed=args.train_seed, seed=seed, instance=instance,
+                             **dict(zip(columns, values))))
         print(f"BATCH {method} mu={point} {len(rows)}/{args.episodes}", flush=True)
-    means = {column: math.fsum(r[column] for r in rows) / len(rows) for column in EPISODE_COLUMNS}
+    means = {column: math.fsum(r[column] for r in rows) / len(rows) for column in columns}
     summary = dict(mu=mu, method=method, episodes=len(rows), slots=n_slots, seed_base=args.seed_base,
                    batch=args.batch, N=env.N, K=env.K, p_max_dBm=30, P_J_dBm=cfg["monet"]["P_J_dBm"],
-                   eps_rho=None if mu is None else math.sqrt(2.) * mu, **means)
+                   eps_rho=None if mu is None else math.sqrt(2.) * mu, train_seed=args.train_seed,
+                   checkpoint_run=checkpoint_run, **means)
+    if method == "fpa_wmmse":
+        summary["selected_a_mu"] = policy.a_mu
     if timing:
         summary["ms_per_slot"] = math.fsum(durations) / len(durations)
         summary["p95_ms"] = torch.tensor(durations).quantile(.95).item()
     print(f"DONE_POINT {method} mu={point} rate={means['mean_covert_sum_rate']:.6f} "
           f"viol={means['viol_rate']:.4%} chi={means['chi_mean']:.6f}", flush=True)
-    return summary, rows, slot_rate_rows(totals, len(rows), mu=mu, method=method)
+    return summary, rows, slot_rate_rows(totals, len(rows), mu=mu, method=method, train_seed=args.train_seed)
 
 
 def run_group(args):
@@ -261,15 +310,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="task", required=True)
     run = subparsers.add_parser("evaluate")
-    run.add_argument("--checkpoint-dir", required=True, type=Path)
-    run.add_argument("--rankers", required=True, type=Path)
+    run.add_argument("--checkpoint-dir", type=Path)
+    run.add_argument("--rankers", type=Path)
     run.add_argument("--mlp-proposer", type=Path)
     run.add_argument("--mlp-rankers", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
-    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics", "ppo_mlp"), default=METHODS)
+    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES), default=METHODS)
+    run.add_argument("--train-seed", type=int, default=0)
+    run.add_argument("--tune-episodes", type=int, default=50)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     run.add_argument("--seed-base", type=int, default=200000)
     run.add_argument("--episodes", type=int, default=100)
@@ -285,8 +336,11 @@ def main():
     merge.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     merge.set_defaults(func=merge_groups)
     args = parser.parse_args()
-    if args.task == "evaluate" and "ppo_mlp" in args.methods and args.ppo_run is None:
-        run.error("--ppo-run is required for ppo_mlp")
+    if args.task == "evaluate":
+        if any(method in CHECKPOINT_METHODS for method in args.methods) and args.ppo_run is None:
+            run.error("--ppo-run is required for checkpoint policies")
+        if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS) for method in args.methods)) and not args.checkpoint_dir:
+            run.error("--checkpoint-dir is required for Fourier policies or --check-pairing")
     args.func(args)
 
 

@@ -22,6 +22,7 @@ Các số so sánh ở điều kiện nominal là **covert sum rate hiệu dụn
 | `monet_virtual_aod_review_grid_20261204174517` | Lưới chọn cấu hình mặc định `mu = 0, 0.05, 0.10, 0.15, 0.20`. Chạy 0.05 và 0.15 cho Fourier, physics, PGA–WMMSE. Dùng lại 0, 0.10 và 0.20 từ sweep rộng. | Đã xong [CSV]. fourier 13.0755 → 0.4645, physics 13.1069 → 0.4624, pga_wmmse 14.1186 → 0.4418 từ mu=0 đến mu=0.2. Xem full/summary.csv và paired.csv. |
 | `monet_mlp_physics_ablation_20261204181656` | Thay Fourier bằng MLP ghép tham số trong bộ đề xuất mask và đầu vào bộ chọn physics. | Đã xong [CSV]. Cả năm CI 95% của MLP − Fourier chứa 0. Xem full/report/table.csv và paired.csv. |
 | `monet_ppo_mlp_aod_table_20261204183958` | Đánh giá checkpoint PPO-MLP full-duplex N=6 seed 0 trên cùng 100 episode ở năm mốc virtual AoD, đo CPU batch 1. | Đã chuẩn bị chạy. |
+| `monet_aod_baselines_20261204184949` | Mao MA-PDA, Hung-PPO, Hung-TD3 và FPA-WMMSE trên lưới virtual AoD chung, một seed, lưu mỗi episode và mỗi slot. | Đã chuẩn bị chạy [LOG]. |
 
 ## Các hướng MONET đã có trước chuỗi thử Fourier
 
