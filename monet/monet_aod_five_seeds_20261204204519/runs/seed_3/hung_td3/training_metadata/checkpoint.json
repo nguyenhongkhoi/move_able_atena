@@ -1,0 +1,4 @@
+{
+  "run": "runs/seed_3/hung_td3/training/hung_td3_orig_ma/20261204_212320_hung_td3_orig_ma_monet_fd_N6_seed3",
+  "checkpoint": "best_model_unconstrained.pt"
+}

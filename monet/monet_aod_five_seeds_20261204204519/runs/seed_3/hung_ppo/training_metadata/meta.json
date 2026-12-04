@@ -1,0 +1,21 @@
+{
+  "seed": 3,
+  "algo": "hung_ppo_orig",
+  "algo_tag": "hung_ppo_orig_ma",
+  "start_time": "2026-12-04T21:20:31",
+  "end_time": "2026-12-04T21:28:43",
+  "python": "3.11.7",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.4.6",
+  "device": "cuda:0",
+  "cuda_device_name": "NVIDIA GeForce RTX 4060 Ti",
+  "git_commit": "a37f7a2c12dded4015fd178a551719afbe9dc424",
+  "smoke_test": false,
+  "net_type": "mlp",
+  "actor_params": 95072,
+  "critic_params": 82945,
+  "n_critics": 1,
+  "train_time_s": 488.16640949994326,
+  "model_used": "best_model_unconstrained.pt"
+}

@@ -1,0 +1,2 @@
+﻿mu,method,episodes,slots,seed_base,batch,N,K,p_max_dBm,P_J_dBm,eps_rho,train_seed,checkpoint_run,mean_covert_sum_rate,viol_rate,chi_mean,eta_mov_mean,changed_frac,mean_raw_sum_rate,ms_per_slot,p95_ms
+,mao_ma_pda,3,150,204000,1,6,3,30,20,,4,,3.8403634369479036,0.68,1.0,0.9985155445833245,0.0,10.843010791641234,123.24327155068103,59.05508041381836
