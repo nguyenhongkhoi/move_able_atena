@@ -1,4 +1,4 @@
-"""Frozen N=6 Fourier antenna policy with per-pilot-block score reuse."""
+"""Frozen Fourier antenna policy with per-pilot-block score reuse."""
 
 from pathlib import Path
 
@@ -36,10 +36,10 @@ class CandidateRanker(nn.Module):
 
 
 class FourierMaskRanker(nn.Module):
-    def __init__(self, input_dim):
+    def __init__(self, input_dim, antennas=6):
         super().__init__()
         self.encoder = nn.Linear(input_dim, 24)
-        self.head = nn.Sequential(nn.Linear(72, 64), nn.SiLU(), nn.Linear(64, 64))
+        self.head = nn.Sequential(nn.Linear(72, 64), nn.SiLU(), nn.Linear(64, 1 << antennas))
 
     def context_features(self, inputs):
         angles = torch.pi * self.encoder(inputs).tanh()
@@ -84,15 +84,15 @@ class PositionScoreCache:
 
 class FourierCachePolicy:
     def __init__(self, env, checkpoint_dir: Path, *, proposer=None):
-        if (env.N, env.K) != (6, 3) or not env.monet or env.frozen_beamformer is None:
-            raise ValueError("Fourier cache policy requires the MONET N=6, K=3 frozen beamformer")
+        if not 3 <= env.N <= 8 or env.K != 3 or not env.monet or env.frozen_beamformer is None:
+            raise ValueError("Fourier cache policy requires MONET, K=3, N in [3,8], and a frozen beamformer")
         rank = torch.load(checkpoint_dir / "w256.pt", map_location="cpu", weights_only=True)
         self.ranker = CandidateRanker(env.obs_dim, env.N, rank["width"], env.device).to(env.device)
         self.ranker.load_state_dict(rank["ranker"])
         self.ranker.normalizer.load_state_dict(rank["obs_rms"])
         if proposer is None:
             masks = torch.load(checkpoint_dir / "fourier.pt", map_location="cpu", weights_only=True)
-            proposer = FourierMaskRanker(masks["input_dim"])
+            proposer = FourierMaskRanker(masks["input_dim"], env.N)
             proposer.load_state_dict(masks["model"])
         self.proposer = proposer.to(env.device)
         for model in (self.ranker, self.proposer):
@@ -113,7 +113,8 @@ class FourierCachePolicy:
             (gradient,) = torch.autograd.grad(self.rate(env, positions).sum(), positions)
         return torch.nan_to_num(gradient, nan=0., posinf=0., neginf=0.)
 
-    def shortlist(self, env, obs, gradient):
+    @staticmethod
+    def base_targets(env, gradient):
         magnitude = torch.linalg.vector_norm(gradient, dim=-1, keepdim=True)
         unit = gradient / magnitude.clamp_min(1e-12)
         relative = gradient / magnitude.amax(dim=1, keepdim=True).clamp_min(1e-12)
@@ -123,18 +124,24 @@ class FourierCachePolicy:
         steps = [size * unit for size in (.02, .05, .10)]
         steps += [.08 * relative, .06 * sparse, .12 * sparse,
                   .04 * (unit + perpendicular) / 2 ** .5, .04 * (unit - perpendicular) / 2 ** .5]
-        existing = [env.T, *(env.T + step for step in steps)]
-        deltas = (torch.stack(existing, dim=1) - env.T[:, None]) / env.dmax
-        initial = pick(existing, self.ranker(obs, deltas).argmax(dim=1))
+        return [env.T, *(env.T + step for step in steps)]
 
+    @staticmethod
+    def mask_targets(env, gradient):
         direction = F.normalize(gradient, dim=-1, eps=1e-12)
         tangent = torch.stack((-direction[..., 1], direction[..., 0]), dim=-1)
-        ids = torch.arange(64, device=env.device)
-        antennas = torch.arange(6, device=env.device)
+        ids = torch.arange(1 << env.N, device=env.device)
+        antennas = torch.arange(env.N, device=env.device)
         active = ((ids[:, None] >> antennas) & 1).bool()
         parity = ((ids[:, None] + antennas) % 2) * 2 - 1
         step = .08 * (direction[:, None] + .55 * parity[None, :, :, None] * tangent[:, None])
-        targets = env.T[:, None] + step * active[None, :, :, None]
+        return env.T[:, None] + step * active[None, :, :, None], direction
+
+    def shortlist(self, env, obs, gradient):
+        existing = self.base_targets(env, gradient)
+        deltas = (torch.stack(existing, dim=1) - env.T[:, None]) / env.dmax
+        initial = pick(existing, self.ranker(obs, deltas).argmax(dim=1))
+        targets, direction = self.mask_targets(env, gradient)
         inputs = torch.cat((self.ranker.normalizer.normalize(obs), direction.flatten(1).float()), dim=1)
         masks = self.proposer(inputs)[:, 1:].topk(4, dim=1).indices + 1
         rows = torch.arange(env.B, device=env.device)

@@ -48,7 +48,9 @@ EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mea
 
 def make_environment(args, method, mu, device):
     cfg = load_config(CONFIG)
+    cfg["system"]["N"] = getattr(args, "antennas", 6)
     cfg["monet"]["virtual_aod_mu"] = mu
+    cfg["monet"]["P_J_dBm"] = getattr(args, "jam_dBm", 20.)
     if method in CHECKPOINT_METHODS:
         saved = load_config(args.ppo_run / "config.yaml")
         algo = "ppo_mlpm" if method == "ppo_mlp" else method + "_orig"
@@ -127,6 +129,7 @@ def warm_beamformer_once(env, est):
 @torch.no_grad()
 def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
+    power = getattr(args, "power_dBm", 30.)
     point = "nominal" if mu is None else f"{mu:.2f}"
     env_step_policy = method in (*PGA_METHODS, *CHECKPOINT_METHODS)
     if method in CHECKPOINT_METHODS:
@@ -136,7 +139,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         policy = factory(cfg, device)
         env.skip_obs_features = not policy.needs_obs
         if method == "fpa_wmmse":
-            policy.tune(cfg, {"p_max_dBm": 30., "mu_a": 0.}, device)
+            policy.tune(cfg, {"p_max_dBm": power, "mu_a": 0.}, device)
             cfg["fpa_wmmse"]["selected_a_mu"] = policy.a_mu
     elif method in PGA_METHODS:
         policy = GSFullPolicy(cfg, device)
@@ -146,7 +149,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
-            scenario.reset(seed=args.seed_base, p_max_dBm=30., mu_a=0., keep_positions=False)
+            scenario.reset(seed=args.seed_base, p_max_dBm=power, mu_a=0., keep_positions=False)
         for key, value in env.mon.items():
             torch.testing.assert_close(value, reference.mon[key], atol=0., rtol=0.)
         for key in ("g_true", "g_hat"):
@@ -157,7 +160,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
     if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *PGA_METHODS, *FOURIER_BEAM_VARIANTS):
         cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
-                                      checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base)
+                                      checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base,
+                                      eval_p_max_dBm=power)
         if method in (*PHYSICS_METHODS, *ZERO_AOD_VARIANTS):
             cfg["reproducibility"]["frozen_common_checkpoint"] = "monet/fourier_cache_exact_2026-12-04"
             cfg["env"].pop("frozen_beamformer_checkpoint", None)
@@ -191,7 +195,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         seed = args.seed_base + batch
         if hasattr(policy, "reset_episode"):
             policy.reset_episode(env)
-        obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
+        obs = env.reset(seed=seed, p_max_dBm=power, mu_a=0., keep_positions=False)
         metrics = totals.new_zeros((args.batch, len(columns)))
         for slot in range(n_slots):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
@@ -235,7 +239,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         print(f"BATCH {method} mu={point} {len(rows)}/{args.episodes}", flush=True)
     means = {column: math.fsum(r[column] for r in rows) / len(rows) for column in columns}
     summary = dict(mu=mu, method=method, episodes=len(rows), slots=n_slots, seed_base=args.seed_base,
-                   batch=args.batch, N=env.N, K=env.K, p_max_dBm=30, P_J_dBm=cfg["monet"]["P_J_dBm"],
+                   batch=args.batch, N=env.N, K=env.K, p_max_dBm=power, P_J_dBm=cfg["monet"]["P_J_dBm"],
                    eps_rho=None if mu is None else math.sqrt(2.) * mu, train_seed=args.train_seed,
                    checkpoint_run=checkpoint_run, **means)
     if method == "fpa_wmmse":
@@ -391,6 +395,9 @@ def main():
                      choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES, *ZERO_AOD_VARIANTS),
                      default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
+    run.add_argument("--antennas", type=int, choices=range(3, 9), default=6)
+    run.add_argument("--power-dBm", type=float, default=30.)
+    run.add_argument("--jam-dBm", type=float, default=20.)
     run.add_argument("--tune-episodes", type=int, default=50)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     run.add_argument("--seed-base", type=int, default=200000)

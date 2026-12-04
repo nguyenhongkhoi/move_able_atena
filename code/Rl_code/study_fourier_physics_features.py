@@ -56,7 +56,7 @@ def features(env, policy, obs, placed, gradient, *, physics):
     common = torch.cat((context[:, None].expand(-1, count - 1, -1),
                         delta[:, :1].expand(-1, count - 1, -1).float(), delta[:, 1:].float()), dim=-1)
     if not physics:
-        return F.pad(common, (0, PHYSICS_DIM))
+        return F.pad(common, (0, env.N + 2 * env.K + 1))
 
     est = env.est_model(placed[:, 0], normalize_users=True)
     w0 = env.frozen_beamformer(env, est)
@@ -94,7 +94,8 @@ def rollout_gains(env, policy, raw):
 
 @torch.no_grad()
 def collect(args, device, *, condition, seed_base, episodes, proposer=None):
-    env = make_environment(args.checkpoint_dir, condition, args.batch, device)
+    env = make_environment(args.checkpoint_dir, condition, args.batch, device,
+                           antennas=getattr(args, "antennas", 6), virtual_aod_mu=getattr(args, "virtual_mu", None))
     policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
     parts = []
     for batch_index in range(episodes // args.batch):
@@ -113,8 +114,8 @@ def collect(args, device, *, condition, seed_base, episodes, proposer=None):
     return tuple(torch.cat(chunks) for chunks in zip(*parts))
 
 
-def context_only(data):
-    return F.pad(data[..., :-PHYSICS_DIM], (0, PHYSICS_DIM))
+def context_only(data, physics_dim=PHYSICS_DIM):
+    return F.pad(data[..., :-physics_dim], (0, physics_dim))
 
 
 def fit(args, device, *, proposer=None, names=MODELS):
@@ -128,7 +129,7 @@ def fit(args, device, *, proposer=None, names=MODELS):
     models, logs = {}, []
     for name in names:
         model = copy.deepcopy(initial)
-        inputs = data if name == "physics" else context_only(data)
+        inputs = data if name == "physics" else context_only(data, getattr(args, "antennas", 6) + 7)
         optimizer = torch.optim.AdamW(model.parameters(), lr=8e-4)
         generator = torch.Generator(device=device).manual_seed(model_seed)
         for epoch in range(args.epochs):

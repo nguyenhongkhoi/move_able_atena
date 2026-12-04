@@ -19,9 +19,12 @@ CONFIG = RL_CODE_DIR / "configs" / "monet_fourier_cache.yaml"
 CONDITIONS = {"nominal": {}, "unseen_aod": {"eps_a_max": .05, "c_a": .10}}
 
 
-def make_environment(checkpoints, condition, batch, device):
+def make_environment(checkpoints, condition, batch, device, *, antennas=6, virtual_aod_mu=None):
     cfg = load_config(CONFIG)
     cfg["monet"].update(CONDITIONS[condition])
+    cfg["system"]["N"] = antennas
+    if virtual_aod_mu is not None:
+        cfg["monet"]["virtual_aod_mu"] = virtual_aod_mu
     cfg["env"]["frozen_beamformer_checkpoint"] = str(
         (checkpoints / "finetuned_leakage_projected.pt").resolve(strict=True))
     return CovertMAEnv(cfg, n_envs=batch, device=device, seed=0, sampling_device="cpu")

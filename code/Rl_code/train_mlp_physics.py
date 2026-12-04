@@ -84,7 +84,7 @@ def load_mask_proposer(path, device, kind):
     from networks.fourier_cache_motion import FourierMaskRanker
 
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    model = FourierMaskRanker(saved["input_dim"])
+    model = FourierMaskRanker(saved["input_dim"], saved.get("antennas", 6))
     model.load_state_dict(saved["model"])
     return model.to(device).eval().requires_grad_(False)
 
