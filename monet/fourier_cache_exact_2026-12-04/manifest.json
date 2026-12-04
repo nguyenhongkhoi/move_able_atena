@@ -1,0 +1,16 @@
+{
+  "validated_commit": "4c9445a",
+  "validation_run": "monet_fourier_position_map_20261204131307",
+  "train_seed": 0,
+  "validation_seed_base": 200000,
+  "validation_episodes_per_condition": 200,
+  "N": 6,
+  "K": 3,
+  "p_max_dBm": 30,
+  "P_J_dBm": 20,
+  "checkpoints_sha256": {
+    "fourier.pt": "e8ae99acda9ca8be893af0a4c74ce1d8b759422b0cca82bc8a3f3d35abafc655",
+    "w256.pt": "1dc674d81b964212cfb11cee6dd554943a6eb4e5df4a4f893f9a9ea1ac993232",
+    "finetuned_leakage_projected.pt": "a9177036f9055703e8de82c0e09445aaccb8ce073c0923a04bc78124a011e5b0"
+  }
+}

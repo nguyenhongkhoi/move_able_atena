@@ -1,0 +1,6 @@
+system:
+  N: 6
+  K: 3
+beam_pilot:
+  hidden: 192
+  mmse_anchor: true
