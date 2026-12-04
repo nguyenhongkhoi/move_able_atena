@@ -19,6 +19,7 @@ from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
 from study_fourier_physics_features import make_ranker, rank_action
+from train_mlp_physics import load_mask_proposer
 
 sys.path.insert(0, str(BASELINE_DIR))
 from gs_full.policy import GSFullPolicy
@@ -120,7 +121,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         policy = GSFullPolicy(cfg, device)
     else:
         policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
@@ -133,9 +134,14 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         del reference
         print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
     checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, "pga_wmmse"):
         cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
                                       checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base)
+        if method in PHYSICS_METHODS:
+            cfg["reproducibility"]["frozen_common_checkpoint"] = "monet/fourier_cache_exact_2026-12-04"
+            cfg["reproducibility"]["selector_train_seed_base"] = 238000 + args.train_seed * 1000
+            cfg["reproducibility"]["proposer"] = "fourier" if method == "physics" else "mlp"
+            cfg["env"].pop("frozen_beamformer_checkpoint", None)
         save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
@@ -220,14 +226,18 @@ def run_group(args):
             ranker = make_ranker(saved["input_dim"]).to(device).eval()
             ranker.load_state_dict(saved["models"]["physics"])
             rankers[method] = ranker
-    proposer = load_mlp_proposer(args.mlp_proposer, device) if "mlp_physics" in args.methods else None
+    proposers = {}
+    if "mlp_physics" in args.methods:
+        proposers["mlp_physics"] = load_mlp_proposer(args.mlp_proposer, device)
+    if "physics" in args.methods and args.fourier_proposer:
+        proposers["physics"] = load_mask_proposer(args.fourier_proposer, device, "fourier")
     if args.nominal:
         args.mu = (None,)
     summaries, episodes, by_slot = [], [], []
     for mu in dict.fromkeys(args.mu):
         for method in dict.fromkeys(args.methods):
             summary, rows, slots = evaluate_point(args, method, mu, device, rankers.get(method),
-                                                  proposer=proposer if method == "mlp_physics" else None)
+                                                  proposer=proposers.get(method))
             summaries.append(summary)
             episodes.extend(rows)
             by_slot.extend(slots)
@@ -315,6 +325,7 @@ def main():
     run.add_argument("--checkpoint-dir", type=Path)
     run.add_argument("--rankers", type=Path)
     run.add_argument("--mlp-proposer", type=Path)
+    run.add_argument("--fourier-proposer", type=Path)
     run.add_argument("--mlp-rankers", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")

@@ -122,14 +122,15 @@ def fit(args, device, *, proposer=None, names=MODELS):
                                  seed_base=args.train_seed_base, episodes=args.train_episodes, proposer=proposer)
     if not valid.any():
         raise RuntimeError("All collected candidates duplicate the incumbent")
-    torch.manual_seed(0)
+    model_seed = getattr(args, "model_seed", 0)
+    torch.manual_seed(model_seed)
     initial = make_ranker(data.shape[-1]).to(device)
     models, logs = {}, []
     for name in names:
         model = copy.deepcopy(initial)
         inputs = data if name == "physics" else context_only(data)
         optimizer = torch.optim.AdamW(model.parameters(), lr=8e-4)
-        generator = torch.Generator(device=device).manual_seed(0)
+        generator = torch.Generator(device=device).manual_seed(model_seed)
         for epoch in range(args.epochs):
             order = torch.randperm(len(inputs), device=device, generator=generator)
             for indices in order.split(64):
