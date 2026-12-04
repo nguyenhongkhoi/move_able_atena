@@ -10,7 +10,6 @@ from torch import nn
 from torch.nn import functional as F
 
 from common.logger import write_csv
-from common.rate_reporting import covert_rate_columns
 from common.seed import resolve_device
 from evaluate_fourier_cache import make_environment
 from networks.fourier_cache_motion import FourierCachePolicy, movement, pick
@@ -87,7 +86,7 @@ def fresh_policy(policy):
 
 
 @torch.no_grad()
-def run_block(env, policy, obs, mode, timing=None):
+def run_block(env, policy, obs, mode, timing=None, slot_rate_sums=None):
     steps = min(env.T_b, env.N_s - env.t)
     values = []
     for _ in range(steps):
@@ -101,6 +100,8 @@ def run_block(env, policy, obs, mode, timing=None):
         values.append(torch.stack((info["R_sum_covert"], info["viol"].double(), info["eta_mov"],
                                    info["chi"], info["disp_max"], changed.double()), dim=1))
     data = torch.stack(values, dim=1)
+    if slot_rate_sums is not None:
+        slot_rate_sums.append(data[:, :, 0].sum(dim=0))
     split = min(INTERVENTION_SLOTS, steps)
     early = data[:, :split, 0].mean(dim=1)
     late = data[:, split:, 0].mean(dim=1) if steps > split else early
@@ -211,7 +212,7 @@ def validate(args, device):
     model = BlockRanker(state["obs_dim"]).to(device)
     model.load_state_dict(state["model"])
     model.eval()
-    rows, summaries, timings, comparisons = [], [], [], []
+    rows, summaries, timings, comparisons, slot_rows = [], [], [], [], []
     for condition in args.condition or (("nominal",) if args.timing else CONDITIONS):
         rates = {}
         for method in ("fourier", "block_ranker"):
@@ -222,10 +223,12 @@ def validate(args, device):
             n_blocks = blocks_to_run(env, args)
             lengths = [min(env.T_b, env.N_s - i * env.T_b) for i in range(n_blocks)]
             n_slots = sum(lengths)
+            slot_totals = torch.zeros(n_slots, dtype=torch.float64, device=device)
             for index in range(-int(args.timing), args.episodes // args.batch):
                 seed = args.seed_base + index
                 obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
                 blocks = []
+                slot_rate_sums = [] if index >= 0 else None
                 for _ in range(n_blocks):
                     start = time.perf_counter()
                     choices = (model.choice(features(policy, obs)) if method == "block_ranker"
@@ -233,12 +236,14 @@ def validate(args, device):
                     if args.timing and index >= 0:
                         decision_ms = 1000. * (time.perf_counter() - start)
                         first_index = len(times)
-                        obs, block = run_block(env, policy, obs, choices, timing=times)
+                        obs, block = run_block(env, policy, obs, choices, timing=times,
+                                               slot_rate_sums=slot_rate_sums)
                         times[first_index] += decision_ms
                     else:
-                        obs, block = run_block(env, policy, obs, choices)
+                        obs, block = run_block(env, policy, obs, choices, slot_rate_sums=slot_rate_sums)
                     blocks.append(block)
                 if index >= 0:
+                    slot_totals += torch.cat(slot_rate_sums)
                     block_metrics = torch.stack(blocks, dim=1)
                     episode = block_metrics.mean(dim=1)
                     if lengths[-1] != env.T_b:
@@ -247,12 +252,15 @@ def validate(args, device):
                     episode_metrics.append(episode)
                     for instance, values in enumerate(episode.tolist()):
                         rows.append(dict(condition=condition, method=method, seed=seed, instance=instance,
-                                         **dict(zip(METRICS, values)), **covert_rate_columns(values[0], n_slots)))
+                                         **dict(zip(METRICS, values)), mean_covert_sum_rate=values[0]))
             combined = torch.cat(episode_metrics)
             rates[method] = combined[:, 0]
             averages = dict(zip(METRICS, combined.mean(dim=0).tolist()))
             summaries.append(dict(condition=condition, method=method, episodes=len(combined), **averages,
-                                  **covert_rate_columns(averages["rate"], n_slots)))
+                                  mean_covert_sum_rate=averages["rate"]))
+            slot_rows.extend(dict(condition=condition, method=method, slot=slot, episodes=len(combined),
+                                  covert_sum_rate=value)
+                             for slot, value in enumerate((slot_totals / len(combined)).tolist(), start=1))
             if times:
                 tensor = torch.tensor(times, dtype=torch.float64)
                 timings.append(dict(condition=condition, method=method, slots=len(times),
@@ -267,6 +275,7 @@ def validate(args, device):
                                 win_fraction=(diff > 0).double().mean().item()))
     write_csv(args.out / "episodes.csv", rows)
     write_csv(args.out / "summary.csv", summaries)
+    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rows)
     write_csv(args.out / "paired.csv", comparisons)
     if timings:
         write_csv(args.out / "latency.csv", timings)

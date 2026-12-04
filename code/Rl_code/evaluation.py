@@ -4,9 +4,8 @@ Giao thức (07_experiment_plan.md mục 3):
 - Mỗi điểm (p_max, mu_a): `eval_batch` instance song song × ceil(n_ep / eval_batch) episode NỐI TIẾP;
   episode j dùng reset(seed = eval_seed_base + j) -> mọi thuật toán gặp CÙNG kênh.
 - Episode đầu của mỗi điểm bắt đầu từ lưới FPA; các episode sau giữ vị trí (keep_positions).
-- R_bar điều khiển công cụ đánh giá cũ. covert_sum_rate là sum rate hiệu dụng đã cộng qua user
-  rồi lấy trung bình qua slot; slot vi phạm covert thật được tính 0. covert_sum_over_slots
-  cộng chỉ số này qua các slot trong một episode, sau đó lấy trung bình qua episode.
+- R_bar điều khiển công cụ đánh giá cũ. mean_covert_sum_rate lấy trung bình sum rate
+  từng slot, mỗi slot cộng qua user và được tính 0 khi vi phạm covert thật.
 
 Policy là object có:
     act(env, obs) -> Tensor action [B, act_dim]  hoặc  dict điều khiển cho env.step_controls(...)
@@ -26,7 +25,6 @@ from common.config_manager import add_common_args, config_from_args, get_by_dott
 from common.console import safe_print, setup_utf8_stdout
 from common.logger import write_csv
 from common.plotter import plot_run
-from common.rate_reporting import covert_rate_columns
 from common.run_manager import RunDir, algo_tag, results_root
 from common.seed import resolve_device, set_global_seed
 from common.timer import Timer, fmt_hms
@@ -147,8 +145,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
-    covert_sum_rate = out["R_bar"] if covert_metric else (sums["covert_rate"] / n).item()
-    out.update(covert_rate_columns(covert_sum_rate, env.N_s))
+    out["mean_covert_sum_rate"] = out["R_bar"] if covert_metric else (sums["covert_rate"] / n).item()
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()

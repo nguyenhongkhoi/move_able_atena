@@ -23,6 +23,6 @@ Audit và train dùng dữ liệu riêng nên có thể chạy song song. Valida
 
 ## Quy ước báo rate
 
-Mỗi slot cộng rate của tất cả user, nhân hiệu suất thời gian sau dịch anten, rồi tính bằng 0 ở slot vi phạm covert. `covert_sum_rate` lấy trung bình giá trị đó qua các slot và episode, đơn vị bit/s/Hz. `covert_sum_over_slots` tích lũy cùng các giá trị qua slot rồi lấy trung bình qua episode, với số slot ghi riêng ở `n_rate_slots`. Các cột `R_bar` và `rate` giữ nghĩa cũ để đọc lại kết quả trước đây.
+Mỗi slot cộng rate của tất cả user, nhân hiệu suất thời gian sau dịch anten, rồi tính bằng 0 ở slot vi phạm covert. File `covert_sum_rate_by_slot.csv` ghi covert sum rate ở từng chỉ số slot, lấy trung bình qua các episode cùng điều kiện. `mean_covert_sum_rate` trong bảng tổng hợp là trung bình qua các slot và episode, đơn vị bit/s/Hz. Các cột `R_bar` và `rate` giữ nghĩa cũ để đọc lại kết quả trước đây.
 
-Mao et al. dùng tổng rate qua user trong bài toán quasi-static, Eq. (7a). MONET báo cùng phép cộng qua user và thêm phép tổng hợp theo thời gian để so các quỹ đạo. Với cùng số slot, thứ hạng giữ nguyên khi chuyển giữa hai cách tổng hợp theo thời gian.
+Mao et al. dùng tổng rate qua user trong bài toán quasi-static, Eq. (7a). MONET giữ phép cộng qua user ở từng slot và báo thêm trung bình theo thời gian như một thống kê của quỹ đạo.
