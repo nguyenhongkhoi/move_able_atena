@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory=$true)][string]$Python,
     [Parameter(Mandatory=$true)][string]$Assets,
     [Parameter(Mandatory=$true)][string]$Rankers,
-    [string]$ReuseSweep
+    [string]$ReuseSweep,
+    [string]$Grid,
+    [string]$ReuseMu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,14 +44,17 @@ try {
     if ($ReuseSweep) {
         $previous = (Resolve-Path -LiteralPath $ReuseSweep).Path
         $inputs += @((Join-Path $previous 'fourier'),(Join-Path $previous 'pga'))
-        $grid = @('0','0.02','0.04','0.06','0.08','0.10')
-        $newPoints = @('0.02','0.04','0.06','0.08')
-        $smokePoints = @('0','0.08')
+        $defaultGrid = '0,0.02,0.04,0.06,0.08,0.10'
+        if (!$ReuseMu) { $ReuseMu = '0,0.10' }
     } else {
-        $grid = @('0','0.1','0.2','0.3','0.35')
-        $newPoints = $grid
-        $smokePoints = @('0','0.35')
+        if ($ReuseMu) { throw 'ReuseMu requires ReuseSweep' }
+        $defaultGrid = '0,0.10,0.20,0.30,0.35'
     }
+    $gridPoints = if ($Grid) { @($Grid.Split(',') | ForEach-Object { $_.Trim() }) } else { @($defaultGrid.Split(',')) }
+    $reusedPoints = if ($ReuseMu) { @($ReuseMu.Split(',') | ForEach-Object { [double]$_.Trim() }) } else { @() }
+    $newPoints = @($gridPoints | Where-Object { [double]$_ -notin $reusedPoints })
+    if (!$newPoints.Count) { throw 'The grid has no new points to evaluate' }
+    $smokePoints = @('0', $newPoints[-1])
     Invoke-Study 'smoke' ($base + @('--out','smoke','--batch','2','--episodes','2','--slots','4',
         '--check-pairing','--mu') + $smokePoints)
     $settings = $base + @('--batch','20','--episodes','100','--mu') + $newPoints
@@ -79,11 +84,17 @@ try {
     foreach ($group in 'fourier','pga') {
         $job = $jobs[$group]
         $job.WaitForExit()
-        Write-Status "DONE $group EXIT=$($job.ExitCode)"
-        if ($job.ExitCode -ne 0) { $failed = $true }
+        $code = $job.ExitCode
+        if ($null -eq $code) {
+            $complete = (Get-Content -LiteralPath "logs/full_$group.log" -Tail 1) -eq 'GROUP_DONE'
+            $code = if ($complete) { 0 } else { 1 }
+            Write-Status "WORKER $group missing process exit code; checked GROUP_DONE"
+        }
+        Write-Status "DONE $group EXIT=$code"
+        if ($code -ne 0) { $failed = $true }
     }
     if ($failed) { throw 'At least one worker failed; check its logs' }
-    Invoke-Study 'merge' (@('merge','--out','full','--mu') + $grid + @('--inputs') + $inputs)
+    Invoke-Study 'merge' (@('merge','--out','full','--mu') + $gridPoints + @('--inputs') + $inputs)
     Write-Status 'ALL_DONE EXIT=0'
     exit 0
 }

@@ -125,6 +125,7 @@ def run_group(args):
             write_csv(args.out / "summary.csv", summaries)
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
+    print("GROUP_DONE", flush=True)
 
 
 def paired_row(histories, method, mu, reference, reference_mu):
