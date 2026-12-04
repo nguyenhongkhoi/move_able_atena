@@ -82,6 +82,10 @@ class RolloutAdvantage(nn.Module):
 
 
 class RolloutMotion(MappedMotion):
+    checks = CHECKS
+    minimum_gain = MIN_GAIN
+    rate_guard = LOCAL_RATE_GUARD
+
     def __init__(self, base, proposer, env, model):
         super().__init__(base, proposer, env, "cache_exact")
         self.model = model
@@ -103,14 +107,14 @@ class RolloutMotion(MappedMotion):
 
     def select(self, env, original, baseline_score, targets, features):
         advantages = self.model(features)
-        values, indexes = advantages.topk(CHECKS, dim=1)
+        values, indexes = advantages.topk(self.checks, dim=1)
         # A candidate must pass the learned advantage and the current CSI guard.
         # Use the original action whenever all checked candidates fail.
         selected = original
-        best_advantage = values.new_full((env.B,), MIN_GAIN)
+        best_advantage = values.new_full((env.B,), self.minimum_gain)
         eligible_slots = torch.zeros(env.B, device=env.device, dtype=torch.bool)
         original_position = movement(env, original)[0]
-        for i in range(CHECKS):
+        for i in range(self.checks):
             eligible = values[:, i] > best_advantage
             if not bool(eligible.any()):
                 break
@@ -121,12 +125,12 @@ class RolloutMotion(MappedMotion):
             if not bool(eligible.any()):
                 continue
             score, _ = self.score(env, raw, extra=True)
-            change = eligible & (score >= baseline_score - LOCAL_RATE_GUARD)
+            change = eligible & (score >= baseline_score - self.rate_guard)
             selected = torch.where(change[:, None, None], raw, selected)
             best_advantage = torch.where(change, values[:, i], best_advantage)
             eligible_slots |= eligible
         self.extra_slots += eligible_slots.sum()
-        self.changed += (best_advantage > MIN_GAIN).sum()
+        self.changed += (best_advantage > self.minimum_gain).sum()
         return selected
 
     def act(self, env, obs):
@@ -150,6 +154,9 @@ class RolloutStudy(MapStudy):
         self.active_policy = policy
         return env, policy
 
+    def label_slot(self, slot, seed, training):
+        return slot % (10 if training else 15) == seed % (2 if self.args.smoke else 5)
+
     def collect_states(self, condition, seed_range, *, training, round_id=0):
         batch = 2 if self.args.smoke else (24 if training else self.batch)
         env, policy = self.setup("rollout_proposer", condition, batch)
@@ -163,7 +170,7 @@ class RolloutStudy(MapStudy):
                     features = policy.features(env, obs, gradient, targets) if training else None
                     target = original if not training or round_id == 0 else policy.select(
                         env, original, score, targets, features)
-                    if slot % (10 if training else 15) == seed % (2 if self.args.smoke else 5):
+                    if self.label_slot(slot, seed, training):
                         first, returns = evaluate_branches(env, targets, continuation, verify=self.args.smoke)
                         yield seed, slot, features, first, returns
                     obs, _, _, _, _ = env.step_controls(T_raw=target)
