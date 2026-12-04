@@ -9,6 +9,7 @@ import torch
 from common.config_manager import load_config
 from common.logger import write_csv
 from common.paths import RL_CODE_DIR
+from common.rate_reporting import covert_rate_columns
 from common.seed import resolve_device
 from envs import CovertMAEnv
 from networks.fourier_cache_motion import FourierCachePolicy
@@ -57,12 +58,14 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
         mean_dist = displacement.mean(dim=1)
         for instance, values in enumerate(zip(rate.tolist(), viol.tolist(), hold.tolist(), mean_dist.tolist())):
             rows.append(dict(condition=condition, seed=seed, instance=instance, rate=values[0], viol=values[1],
-                             hold_frac=values[2], mean_dist=values[3]))
+                             hold_frac=values[2], mean_dist=values[3],
+                             **covert_rate_columns(values[0], env.N_s)))
     summary = dict(condition=condition, episodes=len(rows),
                    rate=sum(row["rate"] for row in rows) / len(rows),
                    viol_rate=sum(row["viol"] for row in rows) / len(rows),
                    cache_hits=policy.hits.item(), score_requests=policy.requests,
                    score_evaluations=policy.evaluations)
+    summary.update(covert_rate_columns(summary["rate"], env.N_s))
     if times:
         latency = torch.tensor(times, dtype=torch.float64)
         summary.update(mean_ms=latency.mean().item(), median_ms=latency.quantile(.5).item(),

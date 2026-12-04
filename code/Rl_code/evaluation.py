@@ -4,8 +4,9 @@ Giao thức (07_experiment_plan.md mục 3):
 - Mỗi điểm (p_max, mu_a): `eval_batch` instance song song × ceil(n_ep / eval_batch) episode NỐI TIẾP;
   episode j dùng reset(seed = eval_seed_base + j) -> mọi thuật toán gặp CÙNG kênh.
 - Episode đầu của mỗi điểm bắt đầu từ lưới FPA; các episode sau giữ vị trí (keep_positions).
-- Metric chính R_bar: trung bình sum rate hiệu dụng; với eval.rate_metric = covert, slot vi phạm
-  covert thật (P_w^true > p_th) được tính rate = 0 (xem DEVIATIONS); R_bar_raw = không trừ.
+- R_bar điều khiển công cụ đánh giá cũ. covert_sum_rate là sum rate hiệu dụng đã cộng qua user
+  rồi lấy trung bình qua slot; slot vi phạm covert thật được tính 0. covert_sum_over_slots
+  cộng chỉ số này qua các slot trong một episode, sau đó lấy trung bình qua episode.
 
 Policy là object có:
     act(env, obs) -> Tensor action [B, act_dim]  hoặc  dict điều khiển cho env.step_controls(...)
@@ -25,6 +26,7 @@ from common.config_manager import add_common_args, config_from_args, get_by_dott
 from common.console import safe_print, setup_utf8_stdout
 from common.logger import write_csv
 from common.plotter import plot_run
+from common.rate_reporting import covert_rate_columns
 from common.run_manager import RunDir, algo_tag, results_root
 from common.seed import resolve_device, set_global_seed
 from common.timer import Timer, fmt_hms
@@ -77,7 +79,7 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             ep_R, ep_Rraw = [], []
             sums = {k: torch.zeros((), dtype=torch.float64, device=device) for k in
                     ("viol", "cost", "chi", "margin", "eta", "rep", "muw", "dep", "dep_n", "end", "end_n", "n",
-                     "inr_true", "inr_est")}
+                     "inr_true", "inr_est", "covert_rate")}
             dep_min = torch.full((), float("inf"), dtype=torch.float64, device=device)
         active = min(B, n_episodes - j * B)
         s = slice(0, active)
@@ -105,6 +107,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
             Rc = info["R_sum_covert"] if covert_metric else info["R_sum"]
             accR += Rc
             accRraw += info["R_sum"]
+            if not covert_metric:
+                sums["covert_rate"] += info["R_sum_covert"][s].sum()
             sums["viol"] += info["viol"][s].double().sum()
             sums["cost"] += c[s].double().sum()
             sums["chi"] += info["chi"][s].sum()
@@ -143,6 +147,8 @@ def evaluate_point(cfg: dict, policy, p_max_dBm: float, mu_a: float, n_episodes:
         "inference_time_ms": 1000.0 * (pol_time + bf_time) / max(1, n_inst_steps),
         "eval_time_s": time.perf_counter() - t_start, "n_episodes": int(R.numel()),
     }
+    covert_sum_rate = out["R_bar"] if covert_metric else (sums["covert_rate"] / n).item()
+    out.update(covert_rate_columns(covert_sum_rate, env.N_s))
     if env.data_jamming:
         out["data_inr_true_mean"] = (sums["inr_true"] / n).item()
         out["data_inr_est_mean"] = (sums["inr_est"] / n).item()

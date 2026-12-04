@@ -10,6 +10,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from common.logger import write_csv
+from common.rate_reporting import covert_rate_columns
 from common.seed import resolve_device
 from evaluate_fourier_cache import make_environment
 from networks.fourier_cache_motion import FourierCachePolicy, movement, pick
@@ -218,11 +219,14 @@ def validate(args, device):
             env.timing = env.profile_ap = args.timing
             policy = FourierCachePolicy(env, args.checkpoint_dir)
             times, episode_metrics = [], []
+            n_blocks = blocks_to_run(env, args)
+            lengths = [min(env.T_b, env.N_s - i * env.T_b) for i in range(n_blocks)]
+            n_slots = sum(lengths)
             for index in range(-int(args.timing), args.episodes // args.batch):
                 seed = args.seed_base + index
                 obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
                 blocks = []
-                for _ in range(blocks_to_run(env, args)):
+                for _ in range(n_blocks):
                     start = time.perf_counter()
                     choices = (model.choice(features(policy, obs)) if method == "block_ranker"
                                else torch.zeros(env.B, dtype=torch.long, device=device))
@@ -235,15 +239,20 @@ def validate(args, device):
                         obs, block = run_block(env, policy, obs, choices)
                     blocks.append(block)
                 if index >= 0:
-                    episode = torch.stack(blocks, dim=1).mean(dim=1)
+                    block_metrics = torch.stack(blocks, dim=1)
+                    episode = block_metrics.mean(dim=1)
+                    if lengths[-1] != env.T_b:
+                        weighted = (block_metrics[:, :, :6] * episode.new_tensor(lengths)[None, :, None])
+                        episode[:, :6] = weighted.sum(dim=1) / n_slots
                     episode_metrics.append(episode)
                     for instance, values in enumerate(episode.tolist()):
                         rows.append(dict(condition=condition, method=method, seed=seed, instance=instance,
-                                         **dict(zip(METRICS, values))))
+                                         **dict(zip(METRICS, values)), **covert_rate_columns(values[0], n_slots)))
             combined = torch.cat(episode_metrics)
             rates[method] = combined[:, 0]
-            summaries.append(dict(condition=condition, method=method, episodes=len(combined),
-                                  **dict(zip(METRICS, combined.mean(dim=0).tolist()))))
+            averages = dict(zip(METRICS, combined.mean(dim=0).tolist()))
+            summaries.append(dict(condition=condition, method=method, episodes=len(combined), **averages,
+                                  **covert_rate_columns(averages["rate"], n_slots)))
             if times:
                 tensor = torch.tensor(times, dtype=torch.float64)
                 timings.append(dict(condition=condition, method=method, slots=len(times),

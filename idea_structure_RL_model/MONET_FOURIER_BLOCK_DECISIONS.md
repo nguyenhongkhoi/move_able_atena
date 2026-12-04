@@ -20,3 +20,9 @@ python code/Rl_code/study_fourier_block_decisions.py --task validate --checkpoin
 ```
 
 Audit và train dùng dữ liệu riêng nên có thể chạy song song. Validation cần checkpoint đã train. Đo thời gian trên CPU khi tải nền ổn định để so độ trễ trung vị và đuôi phân bố trên cùng máy.
+
+## Quy ước báo rate
+
+Mỗi slot cộng rate của tất cả user, nhân hiệu suất thời gian sau dịch anten, rồi tính bằng 0 ở slot vi phạm covert. `covert_sum_rate` lấy trung bình giá trị đó qua các slot và episode, đơn vị bit/s/Hz. `covert_sum_over_slots` tích lũy cùng các giá trị qua slot rồi lấy trung bình qua episode, với số slot ghi riêng ở `n_rate_slots`. Các cột `R_bar` và `rate` giữ nghĩa cũ để đọc lại kết quả trước đây.
+
+Mao et al. dùng tổng rate qua user trong bài toán quasi-static, Eq. (7a). MONET báo cùng phép cộng qua user và thêm phép tổng hợp theo thời gian để so các quỹ đạo. Với cùng số slot, thứ hạng giữ nguyên khi chuyển giữa hai cách tổng hợp theo thời gian.
