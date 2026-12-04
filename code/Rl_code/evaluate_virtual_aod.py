@@ -57,7 +57,9 @@ def make_environment(args, method, mu, device):
     elif method in SOLVER_METHODS:
         name, _ = BASELINE_LABELS[method]
         saved = load_config(BASELINE_DIR / "configs" / f"{name}.yaml")
-        cfg["algo"], cfg["trainer"], cfg["env"], cfg[name] = method, "none", saved["env"], saved[name]
+        config_key = "bsum" if method == "mao_ma_pda" else name
+        cfg["algo"], cfg["trainer"], cfg["env"] = method, "none", saved["env"]
+        cfg[config_key] = saved[config_key]
         cfg["env"].update(obs_grad=False, obs_target=False)
         cfg["env"]["interface_overrides"] = dict(use_margin=False)
         if method == "mao_ma_pda":
