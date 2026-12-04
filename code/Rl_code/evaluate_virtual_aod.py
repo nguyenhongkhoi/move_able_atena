@@ -1,6 +1,7 @@
 """Evaluate frozen MONET policies over the Mao-style virtual AoD grid."""
 
 import argparse
+import hashlib
 import math
 from pathlib import Path
 import sys
@@ -16,6 +17,8 @@ from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_
 from envs import CovertMAEnv
 from evaluate import load_policy
 from evaluate_fourier_cache import CONFIG
+from networks.direct_motion import ACTION_DIM as DIRECT_ACTION_DIM
+from networks.direct_motion import DirectMotionPolicy, METHODS as DIRECT_METHODS
 from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
 from study_fourier_physics_features import make_ranker, rank_action
@@ -79,6 +82,8 @@ def make_environment(args, method, mu, device):
     else:
         cfg["env"]["frozen_beamformer_checkpoint"] = str(
             (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
+        if method in DIRECT_METHODS:
+            cfg["algo"], cfg["trainer"] = method, "categorical_ppo"
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
     return env, cfg
 
@@ -110,6 +115,11 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env_step_policy = method in ("pga_wmmse", *CHECKPOINT_METHODS)
     if method in CHECKPOINT_METHODS:
         policy = load_policy(cfg, args.ppo_run, args.ppo_checkpoint, device)
+    elif method in DIRECT_METHODS:
+        checkpoint = getattr(args, f"{method}_checkpoint")
+        beamformer = Path(cfg["env"]["frozen_beamformer_checkpoint"])
+        beamformer_sha256 = hashlib.sha256(beamformer.read_bytes()).hexdigest()
+        policy = DirectMotionPolicy(env, checkpoint, method, args.train_seed, beamformer_sha256)
     elif method in SOLVER_METHODS:
         _, factory = BASELINE_LABELS[method]
         policy = factory(cfg, device)
@@ -121,7 +131,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         policy = GSFullPolicy(cfg, device)
     else:
         policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *DIRECT_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
@@ -132,16 +142,23 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             torch.testing.assert_close(getattr(env.blocks, key), getattr(reference.blocks, key), atol=0., rtol=0.)
         torch.testing.assert_close(env.T, reference.T, atol=0., rtol=0.)
         del reference
-        print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
+        act_dim = DIRECT_ACTION_DIM if method in DIRECT_METHODS else env.act_dim
+        print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={act_dim}", flush=True)
     checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, "pga_wmmse"):
+    checkpoint_name = args.ppo_checkpoint if checkpoint_run else ""
+    if method in DIRECT_METHODS:
+        checkpoint_run, checkpoint_name = checkpoint.parent.name, checkpoint.name
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *DIRECT_METHODS, "pga_wmmse"):
         cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
-                                      checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base)
+                                      checkpoint=checkpoint_name, seed_base=args.seed_base)
         if method in PHYSICS_METHODS:
             cfg["reproducibility"]["frozen_common_checkpoint"] = "monet/fourier_cache_exact_2026-12-04"
             cfg["reproducibility"]["selector_train_seed_base"] = 238000 + args.train_seed * 1000
             cfg["reproducibility"]["proposer"] = "fourier" if method == "physics" else "mlp"
             cfg["env"].pop("frozen_beamformer_checkpoint", None)
+        if method in DIRECT_METHODS:
+            cfg["env"].pop("frozen_beamformer_checkpoint", None)
+            cfg["reproducibility"]["beamformer_sha256"] = beamformer_sha256
         save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
@@ -162,7 +179,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
             obs_time = env.last_obs_time if timing else 0.
             start = time.perf_counter() if timing else 0.
-            if env_step_policy or method in SOLVER_METHODS:
+            if env_step_policy or method in (*SOLVER_METHODS, *DIRECT_METHODS):
                 action = policy.act(env, obs)
             else:
                 if method in PHYSICS_METHODS:
@@ -186,7 +203,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         if batch < 0:
             continue
         if not metrics.isfinite().all():
-            raise RuntimeError(f"Nonfinite metrics for {method}, mu={mu:g}, seed={seed}")
+            raise RuntimeError(f"Nonfinite metrics for {method}, mu={point}, seed={seed}")
         for instance, values in enumerate((metrics / n_slots).tolist()):
             rows.append(dict(mu=mu, method=method, train_seed=args.train_seed, seed=seed, instance=instance,
                              **dict(zip(columns, values))))
@@ -244,6 +261,16 @@ def run_group(args):
             write_csv(args.out / "summary.csv", summaries)
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
+    if any(method in DIRECT_METHODS for method in args.methods):
+        histories = {}
+        for row in episodes:
+            values = histories.setdefault((row["method"], row["mu"]), {})
+            values[(row["seed"], row["instance"])] = row["mean_covert_sum_rate"]
+        pairs = [(DIRECT_METHODS[0], DIRECT_METHODS[1]), *((method, "physics") for method in DIRECT_METHODS)]
+        comparisons = [paired_row(histories, method, mu, reference, mu) for mu in dict.fromkeys(args.mu)
+                       for method, reference in pairs if (method, mu) in histories and (reference, mu) in histories]
+        if comparisons:
+            write_csv(args.out / "paired.csv", comparisons)
     print("GROUP_DONE", flush=True)
 
 
@@ -327,11 +354,15 @@ def main():
     run.add_argument("--mlp-proposer", type=Path)
     run.add_argument("--fourier-proposer", type=Path)
     run.add_argument("--mlp-rankers", type=Path)
+    run.add_argument("--direct-vqc-checkpoint", type=Path)
+    run.add_argument("--direct-mlp-checkpoint", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
-    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES), default=METHODS)
+    run.add_argument("--methods", nargs="+",
+                     choices=(*METHODS, "mlp_physics", "ppo_mlp", *ADDED_BASELINES, *DIRECT_METHODS),
+                     default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
     run.add_argument("--tune-episodes", type=int, default=50)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
@@ -352,8 +383,12 @@ def main():
     if args.task == "evaluate":
         if any(method in CHECKPOINT_METHODS for method in args.methods) and args.ppo_run is None:
             run.error("--ppo-run is required for checkpoint policies")
-        if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS) for method in args.methods)) and not args.checkpoint_dir:
-            run.error("--checkpoint-dir is required for Fourier policies or --check-pairing")
+        if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS, *DIRECT_METHODS)
+                                      for method in args.methods)) and not args.checkpoint_dir:
+            run.error("--checkpoint-dir is required for Fourier or direct motion policies or --check-pairing")
+        for method in DIRECT_METHODS:
+            if method in args.methods and getattr(args, f"{method}_checkpoint") is None:
+                run.error(f"--{method.replace('_', '-')}-checkpoint is required for {method}")
     args.func(args)
 
 

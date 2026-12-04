@@ -22,6 +22,20 @@ def pick(targets, index):
     return stacked[torch.arange(index.numel(), device=index.device), index]
 
 
+def frozen_beamformer_rate(env, positions):
+    est = env.est_model(positions, normalize_users=True)
+    beam = env.frozen_beamformer(env, est)
+    beam, _ = env.chi_rescale(beam, est, torch.full_like(env.p_max, env.p_th))
+    return torch.log2(1.0 + sinr(est["Hc"], beam)).sum(-1)
+
+
+def frozen_beamformer_gradient(env, rate=frozen_beamformer_rate):
+    with torch.enable_grad():
+        positions = env.T.detach().requires_grad_(True)
+        (gradient,) = torch.autograd.grad(rate(env, positions).sum(), positions)
+    return torch.nan_to_num(gradient, nan=0., posinf=0., neginf=0.)
+
+
 class CandidateRanker(nn.Module):
     def __init__(self, observation_dim, antennas, width, device):
         super().__init__()
@@ -102,16 +116,10 @@ class FourierCachePolicy:
         self.hits = torch.zeros((), device=env.device, dtype=torch.long)
 
     def rate(self, env, positions):
-        est = env.est_model(positions, normalize_users=True)
-        beam = env.frozen_beamformer(env, est)
-        beam, _ = env.chi_rescale(beam, est, torch.full_like(env.p_max, env.p_th))
-        return torch.log2(1.0 + sinr(est["Hc"], beam)).sum(-1)
+        return frozen_beamformer_rate(env, positions)
 
     def gradient(self, env):
-        with torch.enable_grad():
-            positions = env.T.detach().requires_grad_(True)
-            (gradient,) = torch.autograd.grad(self.rate(env, positions).sum(), positions)
-        return torch.nan_to_num(gradient, nan=0., posinf=0., neginf=0.)
+        return frozen_beamformer_gradient(env, self.rate)
 
     def shortlist(self, env, obs, gradient):
         magnitude = torch.linalg.vector_norm(gradient, dim=-1, keepdim=True)
