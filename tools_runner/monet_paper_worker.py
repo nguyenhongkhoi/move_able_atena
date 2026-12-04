@@ -26,6 +26,11 @@ SEED0_HUNG = {"hung_ppo": "20261203_181106_hung_ppo_orig_ma_monet_fd_N6_seed0",
 GUARD = Lock()
 
 
+def point_key(row):
+    return (int(row["N"]), float(row["p_max_dBm"]), float(row["P_J_dBm"]),
+            row["method"], int(row["train_seed"]))
+
+
 class Worker:
     def __init__(self, args):
         self.args = args
@@ -39,6 +44,39 @@ class Worker:
                                 MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", PYTHONUNBUFFERED="1",
                                 PYTHONUTF8="1")
         self.points = self.root / "points.jsonl"
+        self.previous = tuple(p.resolve() for p in args.resume_from)
+        self.completed = self.read_previous()
+
+    def read_previous(self):
+        completed = {}
+        expected = {point for group in allocation()[self.args.host].values() for point in group}
+        for previous in self.previous:
+            if previous == self.root:
+                raise ValueError("Resume inputs must differ from the new output")
+            index = previous / "points.jsonl"
+            with index.open(encoding="utf-8-sig") as stream:
+                for line in stream:
+                    row = json.loads(line)
+                    key = point_key(row)
+                    if (key not in expected or row["host"] != self.args.host
+                            or float(row["mu"]) != .05 or int(row["episodes"]) != 100):
+                        raise ValueError(f"Unexpected resume point {key}")
+                    if key in completed:
+                        raise ValueError(f"Duplicate completed point {key}")
+                    folder = previous / row["data_dir"]
+                    if not all((folder / name).is_file()
+                               for name in ("summary.csv", "episodes.csv", "sum_rate_by_slot.csv")):
+                        raise ValueError(f"Missing saved CSV for {key}")
+                    completed[key] = (previous, row)
+        return completed
+
+    def find_saved_model(self, dest, files):
+        relative = dest.relative_to(self.root)
+        for root in self.previous:
+            saved = root / relative
+            if all((saved / name).is_file() for name in files):
+                return saved
+        return None
 
     def status(self, msg):
         with GUARD, (self.logs / "status.log").open("a", encoding="utf-8") as stream:
@@ -58,6 +96,10 @@ class Worker:
 
     def prepare(self, n):
         dest = self.root / "arrays" / f"N{n}"
+        saved = self.find_saved_model(dest, ("config.yaml", "finetuned_leakage_projected.pt", "w256.pt", "labels.pt"))
+        if saved is not None:
+            self.status(f"REUSE array_N{n} from={saved.parents[1].name}")
+            return saved
         smoke = self.root / "smoke" / f"N{n}"
         self.run(f"smoke_assets_N{n}", TRAIN, "prepare", "--antennas", n, "--out", smoke,
                  "--batch", 2, "--slots", 8, "--stride", 3, "--beam-rollouts", 1, "--label-rollouts", 1)
@@ -78,6 +120,15 @@ class Worker:
                 saved = json.loads(metadata.read_text(encoding="utf-8-sig"))
                 run, checkpoint = root / saved["run"], saved["checkpoint"]
         else:
+            for root in self.previous:
+                old = root / dest.relative_to(self.root)
+                for meta in old.glob(f"{method}_orig_ma/*/meta.json"):
+                    saved = json.loads(meta.read_text(encoding="utf-8-sig")).get("model_used")
+                    if saved == "last":
+                        saved = "last.pt"
+                    if saved and (meta.parent / saved).is_file():
+                        self.status(f"REUSE {method}_N{n}_s{seed} from={root.name}")
+                        return ["--ppo-run", meta.parent, "--ppo-checkpoint", saved]
             script = "run.py" if method == "hung_ppo" else "train.py"
             self.run(f"train_{method}_N{n}_s{seed}", Path("code/base_line_code") / method / script,
                      "--experiment", "monet_fd", "--seed", seed, "--device", "cuda:0",
@@ -108,8 +159,13 @@ class Worker:
             proposer, ranker = path / f"mask/{kind}.pt", path / "selector/rankers.pt"
         else:
             assets = preparations[n].result()
-            self.run(f"train_{method}_N{n}_s{seed}", TRAIN, "fit", "--antennas", n,
-                     "--kind", method, "--seed", seed, "--checkpoint-dir", assets, "--out", dest)
+            saved = self.find_saved_model(dest, (f"{kind}.pt", "rankers.pt"))
+            if saved is not None:
+                self.status(f"REUSE {method}_N{n}_s{seed} from={saved.parents[3].name}")
+                dest = saved
+            else:
+                self.run(f"train_{method}_N{n}_s{seed}", TRAIN, "fit", "--antennas", n,
+                         "--kind", method, "--seed", seed, "--checkpoint-dir", assets, "--out", dest)
             proposer, ranker = dest / f"{kind}.pt", dest / "rankers.pt"
         ranker_arg = "--rankers" if method == "physics" else "--mlp-rankers"
         return ["--checkpoint-dir", assets, f"--{kind}-proposer", proposer, ranker_arg, ranker]
@@ -155,16 +211,18 @@ class Worker:
         return method == "mao_ma_pda" or (n == 6 and method in HUNG and self.args.host in ("s3060", "s4060"))
 
     def package(self):
-        if not self.points.is_file():
+        points = list(self.completed.values())
+        if self.points.is_file():
+            points.extend((self.root, json.loads(line)) for line in self.points.read_text(encoding="utf-8").splitlines())
+        if not points:
             return
-        points = [json.loads(line) for line in self.points.read_text(encoding="utf-8").splitlines()]
         for basename in ("episodes.csv", "sum_rate_by_slot.csv"):
             path = self.root / (basename + ".gz")
             temp = path.with_suffix(".tmp")
             with gzip.open(temp, "wt", encoding="utf-8", newline="") as raw:
                 writer = None
-                for point in points:
-                    source = self.root / point["data_dir"] / basename
+                for root, point in points:
+                    source = root / point["data_dir"] / basename
                     with source.open(encoding="utf-8-sig", newline="") as stream:
                         data = csv.DictReader(stream)
                         headers = ("N", "p_max_dBm", "P_J_dBm", *data.fieldnames)
@@ -176,14 +234,17 @@ class Worker:
             temp.replace(path)
 
     def launch(self):
-        groups = list(allocation()[self.args.host].values())
+        groups = [[point for point in group if point not in self.completed]
+                  for group in allocation()[self.args.host].values()]
+        groups = [group for group in groups if group]
         if self.args.only_array_learned:
             groups = [g for g in groups if g[0][0] != 6 and g[0][3] in LEARNED]
         cpu = [g for g in groups if self.is_cpu(g)]
         gpu = [g for g in groups if not self.is_cpu(g)]
         if gpu and not self.args.gpu_lanes:
             self.status(f"GPU_DISABLED groups={len(gpu)}")
-        self.status(f"LAUNCH_PID={os.getpid()} HOST={self.args.host} POINTS={sum(map(len, groups))}")
+        self.status(f"LAUNCH_PID={os.getpid()} HOST={self.args.host} POINTS={sum(map(len, groups))}"
+                    f" ALREADY_SAVED={len(self.completed)}")
         failures = 0
         with ThreadPoolExecutor(max_workers=self.args.cpu_lanes) as cpu_pool:
             futures = {cpu_pool.submit(self.group, group, {}): group for group in cpu}
@@ -228,6 +289,7 @@ def main():
     parser.add_argument("--cpu-lanes", required=True, type=int)
     parser.add_argument("--gpu-lanes", required=True, type=int)
     parser.add_argument("--only-array-learned", action="store_true")
+    parser.add_argument("--resume-from", type=Path, action="append", default=[])
     args = parser.parse_args()
     if args.cpu_lanes < 1 or args.gpu_lanes < 0:
         parser.error("Need at least one CPU lane and nonnegative GPU lanes")
