@@ -96,7 +96,7 @@ class ProposedMotion:
         _, _, _, _, shortlist, _, choice = self.decision(env, obs)
         return {"T_raw": pick(shortlist, choice)}
 
-    def decision(self, env, obs):
+    def build_shortlist(self, env, obs):
         gradient = self.menu.position_gradient(env)
         targets, inputs = mask_bank(env, self.base, obs, gradient)
         existing = self.menu.propose(env, gradient)
@@ -111,6 +111,10 @@ class ProposedMotion:
             target = targets[batch, index]
             for scale in self.step_scales:
                 shortlist.append(target if scale == 1. else env.T + scale * (target - env.T))
+        return gradient, initial_index, masks, ranks, shortlist
+
+    def decision(self, env, obs):
+        gradient, initial_index, masks, ranks, shortlist = self.build_shortlist(env, obs)
         scores = []
         for raw in shortlist:
             placed, eta, repair = movement(env, raw)
