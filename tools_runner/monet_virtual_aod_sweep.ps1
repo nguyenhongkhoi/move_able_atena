@@ -68,6 +68,8 @@ try {
             PassThru = $true
         }
         $job = Start-Process @spawn
+        # Keep the Windows process handle open so ExitCode remains available after WaitForExit.
+        $null = $job.Handle
         $job.ProcessorAffinity = [Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity
         $job.PriorityClass = 'BelowNormal'
         $jobs[$group] = $job
