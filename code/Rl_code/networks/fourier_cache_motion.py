@@ -41,9 +41,12 @@ class FourierMaskRanker(nn.Module):
         self.encoder = nn.Linear(input_dim, 24)
         self.head = nn.Sequential(nn.Linear(72, 64), nn.SiLU(), nn.Linear(64, 64))
 
-    def forward(self, inputs):
+    def context_features(self, inputs):
         angles = torch.pi * self.encoder(inputs).tanh()
-        return self.head(torch.cat((angles, angles.sin(), angles.cos()), dim=1))
+        return torch.cat((angles, angles.sin(), angles.cos()), dim=1)
+
+    def forward(self, inputs):
+        return self.head(self.context_features(inputs))
 
 
 class PositionScoreCache:
@@ -80,16 +83,18 @@ class PositionScoreCache:
 
 
 class FourierCachePolicy:
-    def __init__(self, env, checkpoint_dir: Path):
+    def __init__(self, env, checkpoint_dir: Path, *, proposer=None):
         if (env.N, env.K) != (6, 3) or not env.monet or env.frozen_beamformer is None:
             raise ValueError("Fourier cache policy requires the MONET N=6, K=3 frozen beamformer")
         rank = torch.load(checkpoint_dir / "w256.pt", map_location="cpu", weights_only=True)
-        masks = torch.load(checkpoint_dir / "fourier.pt", map_location="cpu", weights_only=True)
         self.ranker = CandidateRanker(env.obs_dim, env.N, rank["width"], env.device).to(env.device)
         self.ranker.load_state_dict(rank["ranker"])
         self.ranker.normalizer.load_state_dict(rank["obs_rms"])
-        self.proposer = FourierMaskRanker(masks["input_dim"]).to(env.device)
-        self.proposer.load_state_dict(masks["model"])
+        if proposer is None:
+            masks = torch.load(checkpoint_dir / "fourier.pt", map_location="cpu", weights_only=True)
+            proposer = FourierMaskRanker(masks["input_dim"])
+            proposer.load_state_dict(masks["model"])
+        self.proposer = proposer.to(env.device)
         for model in (self.ranker, self.proposer):
             model.requires_grad_(False).eval()
         self.map = None

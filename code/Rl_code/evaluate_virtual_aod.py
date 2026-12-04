@@ -4,6 +4,7 @@ import argparse
 import math
 from pathlib import Path
 import sys
+import time
 
 import torch
 
@@ -15,6 +16,7 @@ from common.sum_rate import SLOT_RATE_COLUMNS, slot_rate_rows, sum_rates_across_
 from envs import CovertMAEnv
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import FourierCachePolicy
+from networks.mlp_mask_ranker import load_mlp_proposer
 from study_fourier_physics_features import make_ranker, rank_action
 
 sys.path.insert(0, str(BASELINE_DIR))
@@ -23,6 +25,7 @@ from gs_full.policy import GSFullPolicy
 
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
+PHYSICS_METHODS = ("physics", "mlp_physics")
 LABELS = {"fourier": "Fourier", "physics": "Fourier + physics", "pga_wmmse": "PGA–WMMSE"}
 EPISODE_COLUMNS = ("mean_covert_sum_rate", "viol_rate", "chi_mean", "eta_mov_mean", "changed_frac")
 
@@ -62,41 +65,61 @@ def check_pairing(args, device):
 
 
 @torch.no_grad()
-def evaluate_point(args, method, mu, device, ranker):
+def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
-    policy = GSFullPolicy(cfg, device) if method == "pga_wmmse" else FourierCachePolicy(env, args.checkpoint_dir)
+    point = "nominal" if mu is None else f"{mu:.2f}"
+    policy = (GSFullPolicy(cfg, device) if method == "pga_wmmse"
+              else FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer))
+    timing = args.timing
+    env.profile_ap = env.timing = timing
+    durations = []
     n_slots = env.N_s if args.slots is None else args.slots
     if not 1 <= n_slots <= env.N_s:
         raise ValueError("slots are outside the episode")
     totals = torch.zeros((n_slots, len(SLOT_RATE_COLUMNS)), dtype=torch.float64, device=device)
     rows = []
-    for batch in range(args.episodes // args.batch):
+    for batch in range(-int(timing), args.episodes // args.batch):
         seed = args.seed_base + batch
         obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
         metrics = totals.new_zeros((args.batch, len(EPISODE_COLUMNS)))
         for slot in range(n_slots):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
+            obs_time = env.last_obs_time if timing else 0.
+            start = time.perf_counter() if timing else 0.
             if method == "pga_wmmse":
-                obs, _, _, _, info = env.step(policy.act(env, obs))
+                action = policy.act(env, obs)
             else:
-                if method == "physics":
-                    action, changed = rank_action(env, policy, obs, ranker, method)
+                if method in PHYSICS_METHODS:
+                    action, changed = rank_action(env, policy, obs, ranker, "physics")
                 else:
                     action = policy.act(env, obs)["T_raw"]
+            elapsed = time.perf_counter() - start if timing else 0.
+            if method == "pga_wmmse":
+                obs, _, _, _, info = env.step(action)
+            else:
                 obs, _, _, _, info = env.step_controls(T_raw=action)
+            if batch < 0:
+                continue
+            if timing:
+                durations.append(1000. * (obs_time + elapsed + env.last_ap_step_time))
             totals[slot] += sum_rates_across_episodes(info)
             metrics += torch.stack((info["R_sum_covert"], info["viol"].double(), info["chi"],
                                     info["eta_mov"], changed.double()), dim=1)
+        if batch < 0:
+            continue
         if not metrics.isfinite().all():
             raise RuntimeError(f"Nonfinite metrics for {method}, mu={mu:g}, seed={seed}")
         for instance, values in enumerate((metrics / n_slots).tolist()):
             rows.append(dict(mu=mu, method=method, seed=seed, instance=instance, **dict(zip(EPISODE_COLUMNS, values))))
-        print(f"BATCH {method} mu={mu:.2f} {len(rows)}/{args.episodes}", flush=True)
+        print(f"BATCH {method} mu={point} {len(rows)}/{args.episodes}", flush=True)
     means = {column: math.fsum(r[column] for r in rows) / len(rows) for column in EPISODE_COLUMNS}
     summary = dict(mu=mu, method=method, episodes=len(rows), slots=n_slots, seed_base=args.seed_base,
                    batch=args.batch, N=env.N, K=env.K, p_max_dBm=30, P_J_dBm=cfg["monet"]["P_J_dBm"],
-                   eps_rho=math.sqrt(2.) * mu, **means)
-    print(f"DONE_POINT {method} mu={mu:.2f} rate={means['mean_covert_sum_rate']:.6f} "
+                   eps_rho=None if mu is None else math.sqrt(2.) * mu, **means)
+    if timing:
+        summary["ms_per_slot"] = math.fsum(durations) / len(durations)
+        summary["p95_ms"] = torch.tensor(durations).quantile(.95).item()
+    print(f"DONE_POINT {method} mu={point} rate={means['mean_covert_sum_rate']:.6f} "
           f"viol={means['viol_rate']:.4%} chi={means['chi_mean']:.6f}", flush=True)
     return summary, rows, slot_rate_rows(totals, len(rows), mu=mu, method=method)
 
@@ -104,21 +127,31 @@ def evaluate_point(args, method, mu, device, ranker):
 def run_group(args):
     if args.batch < 1 or args.episodes < 1 or args.episodes % args.batch:
         raise ValueError("episodes must be a positive multiple of batch")
-    if not all(0 <= mu <= .35 for mu in args.mu):
+    if not all(mu is None or 0 <= mu <= .35 for mu in args.mu):
         raise ValueError("mu must be in [0, 0.35]")
-    device = resolve_device(args.device)
+    if args.timing and args.batch != 1:
+        raise ValueError("Timing requires batch 1")
+    device = torch.device("cpu") if args.timing else resolve_device(args.device)
+    if args.timing:
+        torch.set_num_threads(1)
     args.out.mkdir(parents=True, exist_ok=False)
     if args.check_pairing:
         check_pairing(args, device)
-    ranker = None
-    if "physics" in args.methods:
-        saved = torch.load(args.rankers, map_location=device, weights_only=True)
-        ranker = make_ranker(saved["input_dim"]).to(device).eval()
-        ranker.load_state_dict(saved["models"]["physics"])
+    rankers = {}
+    for method, path in (("physics", args.rankers), ("mlp_physics", args.mlp_rankers)):
+        if method in args.methods:
+            saved = torch.load(path, map_location=device, weights_only=True)
+            ranker = make_ranker(saved["input_dim"]).to(device).eval()
+            ranker.load_state_dict(saved["models"]["physics"])
+            rankers[method] = ranker
+    proposer = load_mlp_proposer(args.mlp_proposer, device) if "mlp_physics" in args.methods else None
+    if args.nominal:
+        args.mu = (None,)
     summaries, episodes, by_slot = [], [], []
     for mu in dict.fromkeys(args.mu):
         for method in dict.fromkeys(args.methods):
-            summary, rows, slots = evaluate_point(args, method, mu, device, ranker)
+            summary, rows, slots = evaluate_point(args, method, mu, device, rankers.get(method),
+                                                  proposer=proposer if method == "mlp_physics" else None)
             summaries.append(summary)
             episodes.extend(rows)
             by_slot.extend(slots)
@@ -205,15 +238,19 @@ def main():
     run = subparsers.add_parser("evaluate")
     run.add_argument("--checkpoint-dir", required=True, type=Path)
     run.add_argument("--rankers", required=True, type=Path)
+    run.add_argument("--mlp-proposer", type=Path)
+    run.add_argument("--mlp-rankers", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")
-    run.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    run.add_argument("--methods", nargs="+", choices=(*METHODS, "mlp_physics"), default=METHODS)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     run.add_argument("--seed-base", type=int, default=200000)
     run.add_argument("--episodes", type=int, default=100)
     run.add_argument("--batch", type=int, default=20)
     run.add_argument("--slots", type=int)
     run.add_argument("--check-pairing", action="store_true")
+    run.add_argument("--timing", action="store_true")
+    run.add_argument("--nominal", action="store_true", help="Use native AoD rather than the virtual sweep")
     run.set_defaults(func=run_group)
     merge = subparsers.add_parser("merge")
     merge.add_argument("--inputs", required=True, type=Path, nargs="+")

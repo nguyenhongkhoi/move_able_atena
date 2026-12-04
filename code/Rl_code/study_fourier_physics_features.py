@@ -49,10 +49,8 @@ def candidate_bank(env, policy, obs):
 
 def features(env, policy, obs, placed, gradient, *, physics):
     direction = F.normalize(gradient, dim=-1, eps=1e-12)
-    latent = policy.proposer.encoder(torch.cat((policy.ranker.normalizer.normalize(obs),
-                                               direction.flatten(1).float()), dim=-1))
-    angles = torch.pi * latent.tanh()
-    context = torch.cat((angles, angles.sin(), angles.cos()), dim=-1)
+    inputs = torch.cat((policy.ranker.normalizer.normalize(obs), direction.flatten(1).float()), dim=1)
+    context = policy.proposer.context_features(inputs)
     delta = ((placed - env.T[:, None]) / env.dmax).flatten(2)
     count = placed.shape[1]
     common = torch.cat((context[:, None].expand(-1, count - 1, -1),
@@ -95,9 +93,9 @@ def rollout_gains(env, policy, raw):
 
 
 @torch.no_grad()
-def collect(args, device, *, condition, seed_base, episodes):
+def collect(args, device, *, condition, seed_base, episodes, proposer=None):
     env = make_environment(args.checkpoint_dir, condition, args.batch, device)
-    policy = FourierCachePolicy(env, args.checkpoint_dir)
+    policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
     parts = []
     for batch_index in range(episodes // args.batch):
         seed = seed_base + batch_index
@@ -119,15 +117,15 @@ def context_only(data):
     return F.pad(data[..., :-PHYSICS_DIM], (0, PHYSICS_DIM))
 
 
-def fit(args, device):
+def fit(args, device, *, proposer=None, names=MODELS):
     data, valid, gains = collect(args, device, condition="nominal",
-                                 seed_base=args.train_seed_base, episodes=args.train_episodes)
+                                 seed_base=args.train_seed_base, episodes=args.train_episodes, proposer=proposer)
     if not valid.any():
         raise RuntimeError("All collected candidates duplicate the incumbent")
     torch.manual_seed(0)
     initial = make_ranker(data.shape[-1]).to(device)
     models, logs = {}, []
-    for name in MODELS:
+    for name in names:
         model = copy.deepcopy(initial)
         inputs = data if name == "physics" else context_only(data)
         optimizer = torch.optim.AdamW(model.parameters(), lr=8e-4)
