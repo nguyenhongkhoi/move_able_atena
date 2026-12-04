@@ -1,0 +1,38 @@
+_base_: default.yaml
+_experiment_: monet_fd
+algo: fourier_cache_exact
+trainer: none
+system:
+  N: 6
+  K: 3
+csi:
+  mu_a: 0.0
+time:
+  N_s: 150
+  T_b: 30
+  keep_positions: false
+power:
+  p_max_train_dBm: [30, 30]
+  p_max_eval_dBm: [30]
+  summary_p_max_dBm: 30
+env:
+  antenna_mode: ma
+  interface: proposed
+  interface_overrides:
+    pos_action: displacement_full
+    bf_mode: learned
+    use_mu_action: false
+    use_margin: false
+  obs_grad: false
+  obs_target: false
+  move_deadzone: 0.02
+  bootstrap_cqi_mmse: false
+monet:
+  P_J_dBm: 20
+  P_J_train_dBm: null
+  obs_use_pilot_aod: true
+eval:
+  eval_seed_base: 200000
+  eval_batch: 50
+  n_eval_ep_final: 200
+  channel_sampling: cpu
