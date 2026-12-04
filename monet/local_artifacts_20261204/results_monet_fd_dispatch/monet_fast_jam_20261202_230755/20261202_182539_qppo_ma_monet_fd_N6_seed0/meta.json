@@ -1,0 +1,21 @@
+{
+  "seed": 0,
+  "algo": "qppo",
+  "algo_tag": "qppo_ma",
+  "start_time": "2026-12-02T18:25:39",
+  "end_time": "2026-12-02T21:16:32",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cpu",
+  "cuda_device_name": null,
+  "git_commit": "dbadd73f7872951dda3b02f570d6931ce869a3b9",
+  "smoke_test": false,
+  "net_type": "vqc",
+  "actor_params": 11459,
+  "critic_params": 11138,
+  "n_critics": 2,
+  "train_time_s": 9194.470935399877,
+  "model_used": "best_model.pt"
+}

@@ -1,0 +1,21 @@
+{
+  "seed": 0,
+  "algo": "qppo_amplitude_mlp",
+  "algo_tag": "qppo_amplitude_mlp_ma",
+  "start_time": "2026-12-03T03:39:46",
+  "end_time": "2026-12-03T06:00:55",
+  "python": "3.12.3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.11.0+cu128",
+  "numpy": "2.5.4",
+  "device": "cuda",
+  "cuda_device_name": "NVIDIA GeForce RTX 4090",
+  "git_commit": "f4fc775c8e864876c77fa2bd1752132b752da543",
+  "smoke_test": false,
+  "net_type": "amplitude_mlp",
+  "actor_params": 2921,
+  "critic_params": 11251,
+  "n_critics": 2,
+  "train_time_s": 8344.329963299999,
+  "model_used": "best_model.pt"
+}

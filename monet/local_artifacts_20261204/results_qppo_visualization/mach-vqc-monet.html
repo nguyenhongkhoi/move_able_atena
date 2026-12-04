@@ -1,0 +1,188 @@
+<section id="monet-vqc-demo">
+  <div class="viz-row">
+    <button type="button" class="btn" data-prev>Quay lại</button>
+    <button type="button" class="btn btn-primary" data-next>Tiến một lớp</button>
+    <span class="tabular-nums" data-stage aria-live="polite"></span>
+  </div>
+  <div class="measurements tabular-nums" role="group" aria-label="Kỳ vọng Pauli theo từng lớp của mạch lượng tử">
+    <div>
+      <h3>8 phép đo Z</h3>
+      <div data-observables="z"></div>
+    </div>
+    <div>
+      <h3>7 phép đo ZZ</h3>
+      <div data-observables="zz"></div>
+    </div>
+  </div>
+  <div class="text-small text-muted tabular-nums" data-mean></div>
+</section>
+<style>
+  #monet-vqc-demo {
+    display: grid;
+    gap: calc(var(--font-size-base) * 0.9);
+  }
+  #monet-vqc-demo .measurements {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: var(--font-size-base);
+  }
+  #monet-vqc-demo .measurement {
+    display: grid;
+    grid-template-columns: 4.25em minmax(0, 1fr) 4.5em;
+    gap: 0.4em;
+    align-items: center;
+    padding-block: 0.16em;
+  }
+  #monet-vqc-demo .track {
+    position: relative;
+    height: 0.65em;
+    background: var(--muted);
+  }
+  #monet-vqc-demo .track::before,
+  #monet-vqc-demo .magnitude {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  #monet-vqc-demo .track::before {
+    content: "";
+    left: 50%;
+    width: 1px;
+    background: var(--muted-foreground);
+  }
+  #monet-vqc-demo .magnitude { background: var(--viz-series-1); }
+</style>
+<script>
+(() => {
+  const root = document.getElementById("monet-vqc-demo");
+  const qubits = 8;
+  const layers = 4;
+  const size = 2 ** qubits;
+  const real = new Float64Array(size).fill(1 / Math.sqrt(size));
+  const imag = new Float64Array(size);
+  const mask = qubit => 1 << (qubits - 1 - qubit);
+
+  function rotateY(qubit, angle) {
+    const bit = mask(qubit);
+    const cosine = Math.cos(angle / 2);
+    const sine = Math.sin(angle / 2);
+    for (let zero = 0; zero < size; zero++) {
+      if (zero & bit) continue;
+      const one = zero | bit;
+      const zeroReal = real[zero];
+      const zeroImag = imag[zero];
+      real[zero] = cosine * zeroReal - sine * real[one];
+      imag[zero] = cosine * zeroImag - sine * imag[one];
+      real[one] = sine * zeroReal + cosine * real[one];
+      imag[one] = sine * zeroImag + cosine * imag[one];
+    }
+  }
+
+  function rotateZ(qubit, angle) {
+    const bit = mask(qubit);
+    const cosine = Math.cos(angle / 2);
+    const sine = Math.sin(angle / 2);
+    for (let basis = 0; basis < size; basis++) {
+      const phase = basis & bit ? sine : -sine;
+      const before = real[basis];
+      real[basis] = cosine * before - phase * imag[basis];
+      imag[basis] = phase * before + cosine * imag[basis];
+    }
+  }
+
+  function applyLayer(layer) {
+    for (let q = 0; q < qubits; q++) {
+      // Fixed example encoder outputs and learned angles, independent of any checkpoint.
+      const phiY = Math.PI * Math.tanh(0.31 * Math.sin((q + 1) * 0.8 + layer));
+      const phiZ = Math.PI * Math.tanh(0.42 * Math.cos((q + 1) * 0.7 - layer));
+      const thetaY = 0.23 * Math.cos(q + layer * 0.65);
+      const thetaZ = 0.26 * Math.sin(q - layer * 0.55);
+      rotateY(q, phiY);
+      rotateZ(q, phiZ);
+      rotateY(q, thetaY);
+      rotateZ(q, thetaZ);
+    }
+    for (let basis = 0; basis < size; basis++) {
+      let parity = 0;
+      for (let q = 0; q < qubits; q++) {
+        const pair = mask(q) | mask((q + 1) % qubits);
+        if ((basis & pair) === pair) parity ^= 1;
+      }
+      if (parity) {
+        real[basis] = -real[basis];
+        imag[basis] = -imag[basis];
+      }
+    }
+  }
+
+  function measure() {
+    const z = Array(qubits).fill(0);
+    const zz = Array(qubits - 1).fill(0);
+    let norm = 0;
+    for (let basis = 0; basis < size; basis++) {
+      const probability = real[basis] ** 2 + imag[basis] ** 2;
+      norm += probability;
+      let previous = 0;
+      for (let q = 0; q < qubits; q++) {
+        const sign = basis & mask(q) ? -1 : 1;
+        z[q] += sign * probability;
+        if (q > 0) zz[q - 1] += previous * sign * probability;
+        previous = sign;
+      }
+    }
+    return {z, zz, norm};
+  }
+
+  const snapshots = [measure()];
+  for (let layer = 1; layer <= layers; layer++) {
+    applyLayer(layer);
+    snapshots.push(measure());
+  }
+
+  const previous = root.querySelector("[data-prev]");
+  const next = root.querySelector("[data-next]");
+  const stage = root.querySelector("[data-stage]");
+  const mean = root.querySelector("[data-mean]");
+  const groups = {
+    z: root.querySelector('[data-observables="z"]'),
+    zz: root.querySelector('[data-observables="zz"]')
+  };
+  const subscripts = "₀₁₂₃₄₅₆₇";
+  const format = value => (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
+
+  function draw(group, values, label) {
+    group.replaceChildren(...values.map((value, i) => {
+      const row = document.createElement("div");
+      row.className = "measurement";
+      row.innerHTML = '<span></span><span class="track" aria-hidden="true"><span class="magnitude"></span></span><span class="text-end"></span>';
+      row.firstElementChild.textContent = label(i);
+      row.lastElementChild.textContent = format(value);
+      const bar = row.querySelector(".magnitude");
+      bar.style.left = (50 + 50 * Math.min(value, 0)) + "%";
+      bar.style.width = (50 * Math.abs(value)) + "%";
+      return row;
+    }));
+  }
+
+  let current = 0;
+  function render() {
+    const {z, zz} = snapshots[current];
+    stage.textContent = current === 0 ? "Khởi tạo H ⊗ 8" : "Sau lớp " + current + " / " + layers;
+    draw(groups.z, z, i => "Z" + subscripts[i]);
+    draw(groups.zz, zz, i => "Z" + subscripts[i] + " Z" + subscripts[i + 1]);
+    mean.textContent = "Trung bình ⟨Z⟩ = " + format(z.reduce((sum, value) => sum + value, 0) / qubits);
+    previous.disabled = current === 0;
+    next.disabled = current === layers;
+  }
+
+  previous.addEventListener("click", () => {
+    if (current > 0) current--;
+    render();
+  });
+  next.addEventListener("click", () => {
+    if (current < layers) current++;
+    render();
+  });
+  render();
+})();
+</script>

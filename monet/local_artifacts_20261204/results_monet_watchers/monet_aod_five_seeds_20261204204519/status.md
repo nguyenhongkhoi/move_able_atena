@@ -1,0 +1,277 @@
+# monet_aod_five_seeds_20261204204519
+
+Đã lấy 28/28 đánh giá và 28/28 lượt đo thời gian [LOG].
+
+## RTX 4090 Busan — PID 28988
+
+2026-12-04T22:49:18+09:00 LAUNCH_PID=21980 HOST=busan LANES=6
+2026-12-04T22:49:18+09:00 START mask_data
+2026-12-04T22:49:18+09:00 START pga_wmmse_s2_eval
+2026-12-04T22:49:18+09:00 START fpa_wmmse_s4_eval
+2026-12-04T22:49:18+09:00 START hung_td3_s4_train
+2026-12-04T22:49:18+09:00 START mao_ma_pda_s1_eval
+2026-12-04T22:49:18+09:00 START mao_ma_pda_s2_eval
+2026-12-04T22:49:18+09:00 PID mask_data 10704
+2026-12-04T22:49:18+09:00 PID pga_wmmse_s2_eval 33320
+2026-12-04T22:49:18+09:00 PID fpa_wmmse_s4_eval 22508
+2026-12-04T22:49:18+09:00 PID hung_td3_s4_train 11696
+2026-12-04T22:49:18+09:00 PID mao_ma_pda_s1_eval 10864
+2026-12-04T22:49:18+09:00 PID mao_ma_pda_s2_eval 25880
+2026-12-04T22:53:20+09:00 DONE mask_data EXIT=0
+2026-12-04T22:53:20+09:00 START physics_s1_mask
+2026-12-04T22:53:20+09:00 PID physics_s1_mask 38476
+2026-12-04T22:53:25+09:00 DONE physics_s1_mask EXIT=0
+2026-12-04T22:53:25+09:00 START physics_s1_selector
+2026-12-04T22:53:25+09:00 PID physics_s1_selector 16440
+2026-12-04T22:58:00+09:00 DONE physics_s1_selector EXIT=0
+2026-12-04T22:58:00+09:00 START physics_s1_eval
+2026-12-04T22:58:00+09:00 PID physics_s1_eval 28356
+2026-12-04T23:13:05+09:00 DONE pga_wmmse_s2_eval EXIT=0
+2026-12-04T23:13:05+09:00 START physics_s2_mask
+2026-12-04T23:13:05+09:00 PID physics_s2_mask 19512
+2026-12-04T23:13:10+09:00 DONE physics_s2_mask EXIT=0
+2026-12-04T23:13:10+09:00 START physics_s2_selector
+2026-12-04T23:13:10+09:00 PID physics_s2_selector 39040
+2026-12-04T23:15:43+09:00 DONE mao_ma_pda_s2_eval EXIT=0
+2026-12-04T23:17:36+09:00 DONE physics_s2_selector EXIT=0
+2026-12-04T23:17:36+09:00 START physics_s2_eval
+2026-12-04T23:17:36+09:00 PID physics_s2_eval 6932
+2026-12-04T23:17:58+09:00 DONE mao_ma_pda_s1_eval EXIT=0
+2026-12-04T23:18:32+09:00 DONE physics_s1_eval EXIT=0
+2026-12-04T23:18:32+09:00 START physics_s3_mask
+2026-12-04T23:18:32+09:00 PID physics_s3_mask 31364
+2026-12-04T23:18:36+09:00 DONE physics_s3_mask EXIT=0
+2026-12-04T23:18:36+09:00 START physics_s3_selector
+2026-12-04T23:18:36+09:00 PID physics_s3_selector 16940
+2026-12-04T23:23:04+09:00 DONE physics_s3_selector EXIT=0
+2026-12-04T23:23:04+09:00 START physics_s3_eval
+2026-12-04T23:23:04+09:00 PID physics_s3_eval 20828
+2026-12-04T23:28:54+09:00 DONE fpa_wmmse_s4_eval EXIT=0
+2026-12-04T23:28:54+09:00 START mlp_physics_s1_mask
+2026-12-04T23:28:54+09:00 PID mlp_physics_s1_mask 20112
+2026-12-04T23:28:58+09:00 DONE mlp_physics_s1_mask EXIT=0
+2026-12-04T23:28:58+09:00 START mlp_physics_s1_selector
+2026-12-04T23:28:58+09:00 PID mlp_physics_s1_selector 14684
+2026-12-04T23:33:19+09:00 DONE mlp_physics_s1_selector EXIT=0
+2026-12-04T23:33:19+09:00 START mlp_physics_s1_eval
+2026-12-04T23:33:19+09:00 PID mlp_physics_s1_eval 31060
+2026-12-04T23:37:35+09:00 DONE physics_s2_eval EXIT=0
+2026-12-04T23:37:35+09:00 START physics_s4_mask
+2026-12-04T23:37:35+09:00 PID physics_s4_mask 31616
+2026-12-04T23:37:41+09:00 DONE physics_s4_mask EXIT=0
+2026-12-04T23:37:41+09:00 START physics_s4_selector
+2026-12-04T23:37:41+09:00 PID physics_s4_selector 40284
+2026-12-04T23:42:07+09:00 DONE physics_s4_selector EXIT=0
+2026-12-04T23:42:07+09:00 START physics_s4_eval
+2026-12-04T23:42:07+09:00 PID physics_s4_eval 26484
+2026-12-04T23:42:16+09:00 DONE hung_td3_s4_train EXIT=0
+2026-12-04T23:42:16+09:00 CHECKPOINT hung_td3_s4 20261204_224921_hung_td3_orig_ma_monet_fd_N6_seed4/best_model_unconstrained.pt
+2026-12-04T23:42:16+09:00 START hung_td3_s4_eval
+2026-12-04T23:42:16+09:00 PID hung_td3_s4_eval 27192
+2026-12-04T23:42:44+09:00 DONE physics_s3_eval EXIT=0
+2026-12-04T23:42:44+09:00 START pga_wmmse_s1_eval
+2026-12-04T23:42:44+09:00 PID pga_wmmse_s1_eval 32648
+2026-12-04T23:43:47+09:00 DONE hung_td3_s4_eval EXIT=0
+2026-12-04T23:43:47+09:00 START mlp_physics_s2_mask
+2026-12-04T23:43:47+09:00 PID mlp_physics_s2_mask 36800
+2026-12-04T23:43:53+09:00 DONE mlp_physics_s2_mask EXIT=0
+2026-12-04T23:43:53+09:00 START mlp_physics_s2_selector
+2026-12-04T23:43:53+09:00 PID mlp_physics_s2_selector 8272
+2026-12-04T23:48:14+09:00 DONE mlp_physics_s2_selector EXIT=0
+2026-12-04T23:48:14+09:00 START mlp_physics_s2_eval
+2026-12-04T23:48:14+09:00 PID mlp_physics_s2_eval 34556
+2026-12-04T23:52:23+09:00 DONE mlp_physics_s1_eval EXIT=0
+2026-12-04T23:52:23+09:00 START mlp_physics_s3_mask
+2026-12-04T23:52:23+09:00 PID mlp_physics_s3_mask 40420
+2026-12-04T23:52:28+09:00 DONE mlp_physics_s3_mask EXIT=0
+2026-12-04T23:52:28+09:00 START mlp_physics_s3_selector
+2026-12-04T23:52:28+09:00 PID mlp_physics_s3_selector 37280
+2026-12-04T23:56:48+09:00 DONE mlp_physics_s3_selector EXIT=0
+2026-12-04T23:56:48+09:00 START mlp_physics_s3_eval
+2026-12-04T23:56:48+09:00 PID mlp_physics_s3_eval 13808
+2026-12-05T00:01:44+09:00 DONE physics_s4_eval EXIT=0
+2026-12-05T00:04:40+09:00 DONE pga_wmmse_s1_eval EXIT=0
+2026-12-05T00:05:18+09:00 DONE mlp_physics_s2_eval EXIT=0
+2026-12-05T00:05:18+09:00 START mlp_physics_s4_mask
+2026-12-05T00:05:18+09:00 PID mlp_physics_s4_mask 38920
+2026-12-05T00:05:25+09:00 DONE mlp_physics_s4_mask EXIT=0
+2026-12-05T00:05:25+09:00 START mlp_physics_s4_selector
+2026-12-05T00:05:25+09:00 PID mlp_physics_s4_selector 31444
+2026-12-05T00:07:55+09:00 DONE mlp_physics_s4_selector EXIT=0
+2026-12-05T00:07:55+09:00 START mlp_physics_s4_eval
+2026-12-05T00:07:55+09:00 PID mlp_physics_s4_eval 28412
+2026-12-05T00:09:48+09:00 DONE mlp_physics_s3_eval EXIT=0
+2026-12-05T00:15:02+09:00 DONE mlp_physics_s4_eval EXIT=0
+2026-12-05T00:15:02+09:00 START physics_s1_timing
+2026-12-05T00:15:02+09:00 PID physics_s1_timing 6856
+2026-12-05T00:15:27+09:00 DONE physics_s1_timing EXIT=0
+2026-12-05T00:15:27+09:00 START physics_s3_timing
+2026-12-05T00:15:27+09:00 PID physics_s3_timing 39168
+2026-12-05T00:15:53+09:00 DONE physics_s3_timing EXIT=0
+2026-12-05T00:15:53+09:00 START pga_wmmse_s1_timing
+2026-12-05T00:15:53+09:00 PID pga_wmmse_s1_timing 6592
+2026-12-05T00:16:59+09:00 DONE pga_wmmse_s1_timing EXIT=0
+2026-12-05T00:16:59+09:00 START pga_wmmse_s2_timing
+2026-12-05T00:16:59+09:00 PID pga_wmmse_s2_timing 35144
+2026-12-05T00:18:05+09:00 DONE pga_wmmse_s2_timing EXIT=0
+2026-12-05T00:18:05+09:00 START physics_s2_timing
+2026-12-05T00:18:05+09:00 PID physics_s2_timing 5652
+2026-12-05T00:18:32+09:00 DONE physics_s2_timing EXIT=0
+2026-12-05T00:18:32+09:00 START physics_s4_timing
+2026-12-05T00:18:32+09:00 PID physics_s4_timing 23388
+2026-12-05T00:18:57+09:00 DONE physics_s4_timing EXIT=0
+2026-12-05T00:18:57+09:00 START fpa_wmmse_s4_timing
+2026-12-05T00:18:57+09:00 PID fpa_wmmse_s4_timing 39044
+2026-12-05T00:19:47+09:00 DONE fpa_wmmse_s4_timing EXIT=0
+2026-12-05T00:19:47+09:00 START mlp_physics_s1_timing
+2026-12-05T00:19:47+09:00 PID mlp_physics_s1_timing 35116
+2026-12-05T00:20:11+09:00 DONE mlp_physics_s1_timing EXIT=0
+2026-12-05T00:20:11+09:00 START mlp_physics_s3_timing
+2026-12-05T00:20:11+09:00 PID mlp_physics_s3_timing 35120
+2026-12-05T00:20:37+09:00 DONE mlp_physics_s3_timing EXIT=0
+2026-12-05T00:20:37+09:00 START hung_td3_s4_timing
+2026-12-05T00:20:37+09:00 PID hung_td3_s4_timing 39036
+2026-12-05T00:20:44+09:00 DONE hung_td3_s4_timing EXIT=0
+2026-12-05T00:20:44+09:00 START mlp_physics_s2_timing
+2026-12-05T00:20:44+09:00 PID mlp_physics_s2_timing 21068
+2026-12-05T00:21:10+09:00 DONE mlp_physics_s2_timing EXIT=0
+2026-12-05T00:21:10+09:00 START mlp_physics_s4_timing
+2026-12-05T00:21:10+09:00 PID mlp_physics_s4_timing 21200
+2026-12-05T00:21:33+09:00 DONE mlp_physics_s4_timing EXIT=0
+2026-12-05T00:21:33+09:00 START mao_ma_pda_s1_timing
+2026-12-05T00:21:33+09:00 PID mao_ma_pda_s1_timing 34200
+2026-12-05T00:22:55+09:00 DONE mao_ma_pda_s1_timing EXIT=0
+2026-12-05T00:22:55+09:00 START mao_ma_pda_s2_timing
+2026-12-05T00:22:55+09:00 PID mao_ma_pda_s2_timing 24756
+2026-12-05T00:24:11+09:00 DONE mao_ma_pda_s2_timing EXIT=0
+2026-12-05T00:24:11+09:00 ALL_DONE EXIT=0
+
+## RTX 3060 — PID 27724
+
+2026-12-04T20:49:34+07:00 LAUNCH_PID=34932 HOST=s3060 LANES=1
+2026-12-04T20:49:34+07:00 START hung_ppo_s1_train
+2026-12-04T20:49:34+07:00 PID hung_ppo_s1_train 33956
+2026-12-04T21:29:02+07:00 DONE hung_ppo_s1_train EXIT=0
+2026-12-04T21:29:02+07:00 CHECKPOINT hung_ppo_s1 20261204_204937_hung_ppo_orig_ma_monet_fd_N6_seed1/best_model_unconstrained.pt
+2026-12-04T21:29:02+07:00 START hung_ppo_s1_eval
+2026-12-04T21:29:07+07:00 PID hung_ppo_s1_eval 30180
+2026-12-04T21:31:36+07:00 DONE hung_ppo_s1_eval EXIT=0
+2026-12-04T21:31:36+07:00 START hung_ppo_s2_train
+2026-12-04T21:31:41+07:00 PID hung_ppo_s2_train 29804
+2026-12-04T21:53:37+07:00 DONE hung_ppo_s2_train EXIT=0
+2026-12-04T21:53:37+07:00 CHECKPOINT hung_ppo_s2 20261204_213144_hung_ppo_orig_ma_monet_fd_N6_seed2/best_model_unconstrained.pt
+2026-12-04T21:53:37+07:00 START hung_ppo_s2_eval
+2026-12-04T21:53:37+07:00 PID hung_ppo_s2_eval 292
+2026-12-04T21:56:39+07:00 DONE hung_ppo_s2_eval EXIT=0
+2026-12-04T21:56:39+07:00 START fpa_wmmse_s1_eval
+2026-12-04T21:56:39+07:00 PID fpa_wmmse_s1_eval 15768
+2026-12-04T22:37:55+07:00 DONE fpa_wmmse_s1_eval EXIT=0
+2026-12-04T22:37:55+07:00 START hung_ppo_s1_timing
+2026-12-04T22:37:55+07:00 PID hung_ppo_s1_timing 13824
+2026-12-04T22:38:15+07:00 DONE hung_ppo_s1_timing EXIT=0
+2026-12-04T22:38:15+07:00 START hung_ppo_s2_timing
+2026-12-04T22:38:15+07:00 PID hung_ppo_s2_timing 9860
+2026-12-04T22:38:37+07:00 DONE hung_ppo_s2_timing EXIT=0
+2026-12-04T22:38:37+07:00 START fpa_wmmse_s1_timing
+2026-12-04T22:38:37+07:00 PID fpa_wmmse_s1_timing 21436
+2026-12-04T22:41:32+07:00 DONE fpa_wmmse_s1_timing EXIT=0
+2026-12-04T22:41:32+07:00 ALL_DONE EXIT=0
+
+## RTX 4060 Ti — PID 21472
+
+2026-12-04T20:49:16+07:00 LAUNCH_PID=6716 HOST=s4060 LANES=2
+2026-12-04T20:49:16+07:00 START hung_td3_s1_train
+2026-12-04T20:49:16+07:00 START mao_ma_pda_s3_eval
+2026-12-04T20:49:16+07:00 PID hung_td3_s1_train 18060
+2026-12-04T20:49:16+07:00 PID mao_ma_pda_s3_eval 35508
+2026-12-04T21:12:29+07:00 DONE mao_ma_pda_s3_eval EXIT=0
+2026-12-04T21:19:33+07:00 DONE hung_td3_s1_train EXIT=0
+2026-12-04T21:19:33+07:00 CHECKPOINT hung_td3_s1 20261204_204918_hung_td3_orig_ma_monet_fd_N6_seed1/best_model_unconstrained.pt
+2026-12-04T21:19:33+07:00 START hung_td3_s1_eval
+2026-12-04T21:19:33+07:00 PID hung_td3_s1_eval 35012
+2026-12-04T21:20:29+07:00 DONE hung_td3_s1_eval EXIT=0
+2026-12-04T21:20:29+07:00 START hung_ppo_s3_train
+2026-12-04T21:20:29+07:00 PID hung_ppo_s3_train 33920
+2026-12-04T21:28:43+07:00 DONE hung_ppo_s3_train EXIT=0
+2026-12-04T21:28:43+07:00 CHECKPOINT hung_ppo_s3 20261204_212031_hung_ppo_orig_ma_monet_fd_N6_seed3/best_model_unconstrained.pt
+2026-12-04T21:28:43+07:00 START hung_ppo_s3_eval
+2026-12-04T21:28:43+07:00 PID hung_ppo_s3_eval 18112
+2026-12-04T21:29:34+07:00 DONE hung_ppo_s3_eval EXIT=0
+2026-12-04T21:29:34+07:00 START pga_wmmse_s3_eval
+2026-12-04T21:29:34+07:00 PID pga_wmmse_s3_eval 8416
+2026-12-04T21:41:41+07:00 DONE pga_wmmse_s3_eval EXIT=0
+2026-12-04T21:41:41+07:00 START fpa_wmmse_s3_eval
+2026-12-04T21:41:41+07:00 PID fpa_wmmse_s3_eval 27396
+2026-12-04T21:57:56+07:00 DONE fpa_wmmse_s3_eval EXIT=0
+2026-12-04T21:57:56+07:00 START hung_td3_s1_timing
+2026-12-04T21:57:56+07:00 PID hung_td3_s1_timing 31300
+2026-12-04T21:58:04+07:00 DONE hung_td3_s1_timing EXIT=0
+2026-12-04T21:58:04+07:00 START hung_ppo_s3_timing
+2026-12-04T21:58:04+07:00 PID hung_ppo_s3_timing 27356
+2026-12-04T21:58:13+07:00 DONE hung_ppo_s3_timing EXIT=0
+2026-12-04T21:58:13+07:00 START pga_wmmse_s3_timing
+2026-12-04T21:58:13+07:00 PID pga_wmmse_s3_timing 33424
+2026-12-04T21:59:38+07:00 DONE pga_wmmse_s3_timing EXIT=0
+2026-12-04T21:59:38+07:00 START fpa_wmmse_s3_timing
+2026-12-04T21:59:38+07:00 PID fpa_wmmse_s3_timing 4944
+2026-12-04T22:00:38+07:00 DONE fpa_wmmse_s3_timing EXIT=0
+2026-12-04T22:00:38+07:00 START mao_ma_pda_s3_timing
+2026-12-04T22:00:38+07:00 PID mao_ma_pda_s3_timing 28248
+2026-12-04T22:02:05+07:00 DONE mao_ma_pda_s3_timing EXIT=0
+2026-12-04T22:02:05+07:00 ALL_DONE EXIT=0
+
+## RTX 5060 Ti — PID 26376
+
+2026-12-04T20:49:26+07:00 LAUNCH_PID=33384 HOST=s5060 LANES=3
+2026-12-04T20:49:26+07:00 START hung_td3_s2_train
+2026-12-04T20:49:26+07:00 START pga_wmmse_s4_eval
+2026-12-04T20:49:26+07:00 START mao_ma_pda_s4_eval
+2026-12-04T20:49:26+07:00 PID pga_wmmse_s4_eval 20292
+2026-12-04T20:49:26+07:00 PID hung_td3_s2_train 41048
+2026-12-04T20:49:26+07:00 PID mao_ma_pda_s4_eval 16212
+2026-12-04T21:00:47+07:00 DONE pga_wmmse_s4_eval EXIT=0
+2026-12-04T21:00:47+07:00 START hung_ppo_s4_train
+2026-12-04T21:00:47+07:00 PID hung_ppo_s4_train 43824
+2026-12-04T21:07:46+07:00 DONE mao_ma_pda_s4_eval EXIT=0
+2026-12-04T21:08:11+07:00 DONE hung_ppo_s4_train EXIT=0
+2026-12-04T21:08:11+07:00 CHECKPOINT hung_ppo_s4 20261204_210049_hung_ppo_orig_ma_monet_fd_N6_seed4/best_model_unconstrained.pt
+2026-12-04T21:08:11+07:00 START hung_ppo_s4_eval
+2026-12-04T21:08:11+07:00 PID hung_ppo_s4_eval 35060
+2026-12-04T21:08:53+07:00 DONE hung_ppo_s4_eval EXIT=0
+2026-12-04T21:08:53+07:00 START fpa_wmmse_s2_eval
+2026-12-04T21:08:53+07:00 PID fpa_wmmse_s2_eval 14048
+2026-12-04T21:22:33+07:00 DONE hung_td3_s2_train EXIT=0
+2026-12-04T21:22:33+07:00 CHECKPOINT hung_td3_s2 20261204_204928_hung_td3_orig_ma_monet_fd_N6_seed2/best_model_unconstrained.pt
+2026-12-04T21:22:33+07:00 START hung_td3_s2_eval
+2026-12-04T21:22:33+07:00 PID hung_td3_s2_eval 5456
+2026-12-04T21:23:18+07:00 DONE hung_td3_s2_eval EXIT=0
+2026-12-04T21:23:18+07:00 START hung_td3_s3_train
+2026-12-04T21:23:18+07:00 PID hung_td3_s3_train 28256
+2026-12-04T21:23:49+07:00 DONE fpa_wmmse_s2_eval EXIT=0
+2026-12-04T21:52:09+07:00 DONE hung_td3_s3_train EXIT=0
+2026-12-04T21:52:09+07:00 CHECKPOINT hung_td3_s3 20261204_212320_hung_td3_orig_ma_monet_fd_N6_seed3/best_model_unconstrained.pt
+2026-12-04T21:52:09+07:00 START hung_td3_s3_eval
+2026-12-04T21:52:09+07:00 PID hung_td3_s3_eval 26696
+2026-12-04T21:52:50+07:00 DONE hung_td3_s3_eval EXIT=0
+2026-12-04T21:52:50+07:00 START hung_td3_s2_timing
+2026-12-04T21:52:50+07:00 PID hung_td3_s2_timing 32752
+2026-12-04T21:52:56+07:00 DONE hung_td3_s2_timing EXIT=0
+2026-12-04T21:52:56+07:00 START hung_td3_s3_timing
+2026-12-04T21:52:56+07:00 PID hung_td3_s3_timing 11676
+2026-12-04T21:53:03+07:00 DONE hung_td3_s3_timing EXIT=0
+2026-12-04T21:53:03+07:00 START pga_wmmse_s4_timing
+2026-12-04T21:53:03+07:00 PID pga_wmmse_s4_timing 14588
+2026-12-04T21:54:15+07:00 DONE pga_wmmse_s4_timing EXIT=0
+2026-12-04T21:54:15+07:00 START hung_ppo_s4_timing
+2026-12-04T21:54:15+07:00 PID hung_ppo_s4_timing 23588
+2026-12-04T21:54:23+07:00 DONE hung_ppo_s4_timing EXIT=0
+2026-12-04T21:54:23+07:00 START fpa_wmmse_s2_timing
+2026-12-04T21:54:23+07:00 PID fpa_wmmse_s2_timing 38444
+2026-12-04T21:55:13+07:00 DONE fpa_wmmse_s2_timing EXIT=0
+2026-12-04T21:55:13+07:00 START mao_ma_pda_s4_timing
+2026-12-04T21:55:13+07:00 PID mao_ma_pda_s4_timing 32172
+2026-12-04T21:56:30+07:00 DONE mao_ma_pda_s4_timing EXIT=0
+2026-12-04T21:56:30+07:00 ALL_DONE EXIT=0
+
+
+đã xong [LOG]. results 02ad666, main a739f27.
