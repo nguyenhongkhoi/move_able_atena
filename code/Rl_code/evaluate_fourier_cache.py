@@ -33,6 +33,7 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
     env.profile_ap = env.timing = timing
     policy = FourierCachePolicy(env, checkpoints)
     rows, times = [], []
+    slot_totals = torch.zeros(env.N_s, dtype=torch.float64, device=device)
     warmup = int(timing)
     for index in range(-warmup, episodes // batch):
         seed = seed_base + index
@@ -51,7 +52,9 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
             displacements.append(info["disp_max"])
         if index < 0:
             continue
-        rate = torch.stack(rates, dim=1).mean(dim=1)
+        slot_rates = torch.stack(rates, dim=1)
+        rate = slot_rates.mean(dim=1)
+        slot_totals += slot_rates.sum(dim=0)
         viol = torch.stack(violations, dim=1).double().mean(dim=1)
         displacement = torch.stack(displacements, dim=1)
         hold = (displacement <= 1e-9).double().mean(dim=1)
@@ -70,7 +73,11 @@ def evaluate(checkpoints, condition, episodes, batch, seed_base, device, timing=
         latency = torch.tensor(times, dtype=torch.float64)
         summary.update(mean_ms=latency.mean().item(), median_ms=latency.quantile(.5).item(),
                        p95_ms=latency.quantile(.95).item(), timing_slots=len(times))
-    return summary, rows
+    by_slot = [
+        dict(condition=condition, slot=slot, episodes=len(rows), covert_sum_rate=value)
+        for slot, value in enumerate((slot_totals / len(rows)).tolist(), start=1)
+    ]
+    return summary, rows, by_slot
 
 
 def main():
@@ -95,11 +102,15 @@ def main():
         torch.set_num_threads(1)
     args.out.mkdir(parents=True, exist_ok=False)
     summaries = []
+    slot_rates = []
     for condition in args.condition or (["nominal"] if args.timing else CONDITIONS):
-        summary, rows = evaluate(args.checkpoint_dir, condition, episodes, batch, args.seed_base, device, args.timing)
+        summary, rows, by_slot = evaluate(args.checkpoint_dir, condition, episodes, batch, args.seed_base,
+                                          device, args.timing)
         write_csv(args.out / f"episodes_{condition}.csv", rows)
         summaries.append(summary)
+        slot_rates.extend(by_slot)
     write_csv(args.out / "summary.csv", summaries)
+    write_csv(args.out / "covert_sum_rate_by_slot.csv", slot_rates)
 
 
 if __name__ == "__main__":
