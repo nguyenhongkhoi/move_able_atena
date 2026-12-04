@@ -27,8 +27,7 @@ PPO_CLIP = .2
 
 
 @torch.no_grad()
-def collect(env, seed, steps, actor, critic, normalizer):
-    obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
+def collect(env, obs, steps, actor, critic, normalizer, strata):
     raw, observations, geometry, actions, log_probs, rewards, values, dones = ([] for _ in range(8))
     for _ in range(steps):
         features, direction, relative = motion_context(env)
@@ -53,15 +52,18 @@ def collect(env, seed, steps, actor, critic, normalizer):
     reward = torch.stack(rewards)
     advantage, returns = compute_gae(reward / REWARD_SCALE, torch.stack(values), last_value,
                                      torch.stack(dones), gamma=.99, lam=.95)
-    advantage = (advantage - advantage.mean()) / advantage.std(unbiased=False).clamp_min(1e-6)
+    advantage = advantage.reshape(steps, strata, -1)
+    advantage = ((advantage - advantage.mean(dim=(0, 2), keepdim=True))
+                 / advantage.std(dim=(0, 2), unbiased=False, keepdim=True).clamp_min(1e-6))
     fields = (torch.cat(observations), torch.cat(geometry), torch.cat(actions), torch.cat(log_probs),
               advantage.flatten(), returns.flatten())
-    return fields, torch.cat(raw), reward.mean().item()
+    return fields, torch.cat(raw), reward.reshape(steps, strata, -1).mean(dim=(0, 2)).tolist()
 
 
 def optimize(args, batch, actor, critic, optimizer):
     obs, geometry, action, old_logp, advantage, returns = batch
     stats = []
+    epochs_done = 0
     for _ in range(args.epochs):
         permutation = torch.randperm(len(obs), device=obs.device)
         for idx in permutation.split(args.minibatch):
@@ -79,7 +81,15 @@ def optimize(args, batch, actor, critic, optimizer):
             optimizer.step()
             approx_kl = ((ratio - 1.) - log_ratio).mean().detach()
             stats.append(torch.stack((policy_loss.detach(), value_loss.detach(), entropy.detach(), approx_kl)))
-    return torch.stack(stats).mean(dim=0).tolist()
+        epochs_done += 1
+        if args.target_kl is not None:
+            with torch.no_grad():
+                new_logp = Categorical(logits=actor(obs, geometry)).log_prob(action)
+                log_ratio = new_logp - old_logp
+                rollout_kl = (log_ratio.expm1() - log_ratio).mean().item()
+            if rollout_kl > args.target_kl:
+                break
+    return torch.stack(stats).mean(dim=0).tolist(), epochs_done
 
 
 @torch.no_grad()
@@ -125,6 +135,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--minibatch", type=int, default=512)
     parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--mix-aod", action="store_true", help="Include equal numbers of all train AoDs in each rollout")
+    parser.add_argument("--target-kl", type=float, help="Stop PPO epochs once the rollout KL exceeds this value")
     parser.add_argument("--train-slots", type=int)
     parser.add_argument("--val-slots", type=int)
     args = parser.parse_args()
@@ -133,6 +145,10 @@ def main():
     if (args.val_episodes % args.batch or not 0. < args.lr
             or not all(0. <= mu <= .35 for mu in (*args.train_mu, *args.validation_mu))):
         parser.error("Validation episodes must be divisible by batch, lr > 0 and mu in [0, .35]")
+    if args.mix_aod and (len(set(args.train_mu)) != len(args.train_mu) or args.batch % len(args.train_mu)):
+        parser.error("Mixed AoD requires distinct train levels and a batch divisible by their count")
+    if args.target_kl is not None and not 0. < args.target_kl < float("inf"):
+        parser.error("Target KL must be finite and positive")
     train_seeds = range(args.train_seed_base, args.train_seed_base + args.updates)
     validation_seeds = range(args.validation_seed_base, args.validation_seed_base + args.val_episodes // args.batch)
     if max(train_seeds.start, validation_seeds.start) < min(train_seeds.stop, validation_seeds.stop):
@@ -163,25 +179,40 @@ def main():
     print(f"META {args.method} act_dim={ACTION_DIM} actor={meta['actor_params']} critic={meta['critic_params']}",
           flush=True)
 
-    train_log, eval_log = [], []
+    train_log, train_by_aod, eval_log = [], [], []
     best_key = None
     conditions = list(args.train_mu)
+    per_episode_mu = None
+    if args.mix_aod:
+        per_episode_mu = torch.tensor(conditions, device=env.sampling_device, dtype=torch.float64)
+        per_episode_mu = per_episode_mu.repeat_interleave(args.batch // len(conditions))
     schedule = random.Random(args.train_seed)
     for update, seed in enumerate(train_seeds, 1):
-        offset = (update - 1) % len(conditions)
-        if offset == 0:
-            schedule.shuffle(conditions)
-        mu = conditions[offset]
-        env.mon_cfg["virtual_aod_mu"] = mu
+        if args.mix_aod:
+            active_conditions = conditions
+        else:
+            offset = (update - 1) % len(conditions)
+            if offset == 0:
+                schedule.shuffle(conditions)
+            active_conditions = [conditions[offset]]
+            env.mon_cfg["virtual_aod_mu"] = active_conditions[0]
+        obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False, virtual_aod_mu=per_episode_mu)
         if update == 1:
-            initial = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
-            normalizer.update(initial)
-        data, raw, rate = collect(env, seed, args.train_slots or env.N_s, actor, critic, normalizer)
-        policy_loss, value_loss, entropy, approx_kl = optimize(args, data, actor, critic, optimizer)
-        train_log.append(dict(update=update, seed=seed, mu=mu, mean_covert_sum_rate=rate,
-                              policy_loss=policy_loss, value_loss=value_loss, entropy=entropy, approx_kl=approx_kl))
+            normalizer.update(obs)
+        data, raw, rates = collect(env, obs, args.train_slots or env.N_s, actor, critic, normalizer,
+                                   len(active_conditions))
+        (policy_loss, value_loss, entropy, approx_kl), epochs_done = optimize(args, data, actor, critic, optimizer)
+        rate = sum(rates) / len(rates)
+        mu = "mixed" if args.mix_aod else active_conditions[0]
+        train_log.append(dict(update=update, seed=seed, mu=mu, mean_covert_sum_rate=rate, policy_loss=policy_loss,
+                              value_loss=value_loss, entropy=entropy, approx_kl=approx_kl, epochs_done=epochs_done))
         write_csv(args.out / "train_log.csv", train_log)
-        print(f"UPDATE {update}/{args.updates} mu={mu:.2f} rate={rate:.5f}", flush=True)
+        if args.mix_aod:
+            train_by_aod.extend(dict(update=update, seed=seed, mu=level, episodes=args.batch // len(active_conditions),
+                                     mean_covert_sum_rate=level_rate)
+                                for level, level_rate in zip(active_conditions, rates))
+            write_csv(args.out / "train_by_aod.csv", train_by_aod)
+        print(f"UPDATE {update}/{args.updates} mu={mu} rate={rate:.5f} ppo_epochs={epochs_done}", flush=True)
         if update % args.validate_every == 0 or update == args.updates:
             actor.eval()
             rows = validate(args, env, actor, normalizer, update)

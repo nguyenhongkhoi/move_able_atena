@@ -168,6 +168,19 @@ def test_common_random_numbers():
     assert torch.equal(e1.blocks.g_true, e2.blocks.g_true)
 
 
+def test_mixed_monet_virtual_aod_keeps_scalar_channel_draws():
+    env = make_env(B=3, monet__enabled=True, monet__data_jamming=True, monet__P_J_dBm=20,
+                   env__obs_grad=False, env__obs_target=False)
+    levels = torch.tensor([0., .05, .20], dtype=torch.float64)
+    env.reset(seed=17, p_max_dBm=30., mu_a=0., virtual_aod_mu=levels)
+    mixed = env.mon
+    for index, level in enumerate(levels.tolist()):
+        env.mon_cfg["virtual_aod_mu"] = level
+        env.reset(seed=17, p_max_dBm=30., mu_a=0.)
+        for key in ("rho_hat", "rho_true", "eps_rho", "virtual_aod_mu", "g0_true", "data_noise_true"):
+            torch.testing.assert_close(mixed[key][index], env.mon[key][index], rtol=0., atol=0.)
+
+
 # ----------------------------------------------------------------------------- kích thước
 @pytest.mark.parametrize("N,L", [(4, 4), (6, 4), (8, 4), (6, 3), (6, 15)])
 def test_obs_and_action_dims(N, L):

@@ -213,7 +213,7 @@ class CovertMAEnv:
             if not 0.0 <= self.data_fading_corr <= 1.0:
                 raise ValueError("monet.data_fading_corr phải nằm trong [0, 1]")
 
-    def _monet_episode(self, train: bool = False) -> None:
+    def _monet_episode(self, train: bool = False, virtual_aod_mu: torch.Tensor | None = None) -> None:
         """Rút AoD warden (cố định), ước lượng theo block, sai số gain theo slot (common random numbers).
 
         P_J: train=True và có monet.P_J_train_dBm = [lo, hi] -> mỗi instance rút P_J ~ U[lo, hi] dBm
@@ -245,7 +245,7 @@ class CovertMAEnv:
         m4 = mask0[None, None, :, None]
         rho_true = (rho_of_angles(a0[:, None]) * m4).expand(B, Ns, L, 2)     # giống nhau mọi slot
         virtual_mu = mc["virtual_aod_mu"]
-        if virtual_mu is None:
+        if virtual_mu is None and virtual_aod_mu is None:
             r = eps_a[:, None, None] * u_radius.sqrt()
             pe = (2 * math.pi) * u_direction
             ang_hat = a0[:, None] + torch.stack([r * pe.cos(), r * pe.sin()], dim=-1)
@@ -254,10 +254,11 @@ class CovertMAEnv:
             aod_bound = {"eps_a": eps_a}
         else:
             # Reuse the same draws so changing the error model never shifts the gain RNG.
-            delta_rho = virtual_mu * (2.0 * torch.stack((u_radius, u_direction), dim=-1) - 1.0)
+            bounds = torch.full((B,), virtual_mu, dtype=f64, device=dev) if virtual_aod_mu is None else virtual_aod_mu
+            delta_rho = bounds[:, None, None, None] * (2.0 * torch.stack((u_radius, u_direction), dim=-1) - 1.0)
             rho_hat = (rho_true[:, :1] + delta_rho) * m4
-            eps_rho = torch.full((B, Ns), math.sqrt(2.0) * virtual_mu, dtype=f64, device=dev)
-            aod_bound = {"virtual_aod_mu": torch.full_like(eps_a, virtual_mu)}
+            eps_rho = (math.sqrt(2.0) * bounds)[:, None].expand(B, Ns)
+            aod_bound = {"virtual_aod_mu": bounds}
         tau = (torch.arange(Ns, device=dev) % Tb + 1).to(f64)                # [Ns]
         # sai số gain warden: ||dg0^t|| <= eps_g^t = delta0(tau_t) ||g0^_j||, đều trong quả cầu R^{2 L0}
         bidx = torch.clamp(torch.arange(Ns, device=dev) // Tb, max=nB - 1)
@@ -413,7 +414,8 @@ class CovertMAEnv:
 
     # ------------------------------------------------------------------ reset
     def reset(self, seed: int | None = None, p_max_dBm: float | None = None,
-              mu_a: float | None = None, keep_positions: bool | None = None) -> torch.Tensor:
+              mu_a: float | None = None, keep_positions: bool | None = None, *,
+              virtual_aod_mu: torch.Tensor | None = None) -> torch.Tensor:
         """Bắt đầu episode mới.
 
         - seed: đặt lại generator (dùng khi đánh giá để mọi thuật toán gặp cùng kênh).
@@ -423,6 +425,11 @@ class CovertMAEnv:
           (tác giả chốt); các episode sau giữ vị trí cuối episode trước.
         """
         B, dev = self.B, self.sampling_device
+        if virtual_aod_mu is not None:
+            virtual_aod_mu = torch.as_tensor(virtual_aod_mu, dtype=torch.float64, device=dev)
+            if (not self.monet or virtual_aod_mu.shape != (B,) or not virtual_aod_mu.isfinite().all()
+                    or (virtual_aod_mu < 0.).any()):
+                raise ValueError("virtual_aod_mu requires one finite, nonnegative MONET bound per episode")
         if seed is not None:
             self.gen.manual_seed(int(seed))
             if self.data_jamming:
@@ -450,7 +457,7 @@ class CovertMAEnv:
         self.blocks = self.sampler.sample_blocks(self.geo, self.n_blocks, self.gen)
         if self.monet:
             # train (p_max_dBm = None): P_J rút đều theo dBm mỗi instance để agent học với mọi mức jam
-            self._monet_episode(train=p_max_dBm is None)
+            self._monet_episode(train=p_max_dBm is None, virtual_aod_mu=virtual_aod_mu)
 
         if self.sampling_device != self.device:
             self.p_max_dBm = self.p_max_dBm.to(self.device)
