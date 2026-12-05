@@ -169,7 +169,10 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             cfg["reproducibility"]["frozen_common_checkpoint"] = "monet/fourier_cache_exact_2026-12-04"
             cfg["env"].pop("frozen_beamformer_checkpoint", None)
         if method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
-            cfg["reproducibility"]["selector_train_seed_base"] = 238000 + args.train_seed * 1000
+            cfg["reproducibility"]["selector_train_seed_base"] = (
+                args.selector_train_seed_base if getattr(args, "selector_train_seed_base", None) is not None
+                else 238000 + args.train_seed * 1000
+            )
             cfg["reproducibility"]["proposer"] = {
                 "mlp_physics": "mlp", "vqc_physics": "vqc"
             }.get(method, "fourier")
@@ -312,7 +315,8 @@ def run_group(args):
             write_csv(args.out / "summary.csv", summaries)
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
-    if "vqc_physics" in args.methods or set(ZERO_AOD_VARIANTS).intersection(args.methods):
+    if ("vqc_physics" in args.methods or set(ZERO_AOD_VARIANTS).intersection(args.methods)
+            or {"physics", "pga_wmmse"}.issubset(args.methods)):
         histories = {}
         for row in episodes:
             key = (row["seed"], row["instance"])
@@ -423,6 +427,7 @@ def main():
     run.add_argument("--tune-episodes", type=int, default=50)
     run.add_argument("--mu", nargs="+", type=float, default=MU_GRID)
     run.add_argument("--seed-base", type=int, default=200000)
+    run.add_argument("--selector-train-seed-base", type=int)
     run.add_argument("--episodes", type=int, default=100)
     run.add_argument("--batch", type=int, default=20)
     run.add_argument("--slots", type=int)

@@ -1,4 +1,4 @@
-"""Fit antenna-count-specific Fourier/MLP assets without changing the inference policy."""
+"""Fit Fourier/MLP assets at a specified antenna count, power, and virtual AoD."""
 
 import argparse
 from pathlib import Path
@@ -16,7 +16,7 @@ from envs.beamforming import sinr
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import CandidateRanker, FourierCachePolicy, FourierMaskRanker, movement, pick
 from networks.mlp_mask_ranker import MLPMaskRanker
-from networks.neural_beamforming import NeuralBeamformer
+from networks.neural_beamforming import NeuralBeamformer, load_frozen_beamformer
 from study_fourier_physics_features import fit as fit_selector
 
 
@@ -33,7 +33,8 @@ class Geometry(FourierCachePolicy):
 def build_env(args, device):
     cfg = load_config(CONFIG)
     cfg["system"]["N"] = args.antennas
-    cfg["monet"]["virtual_aod_mu"] = MU
+    cfg["monet"]["virtual_aod_mu"] = args.virtual_mu
+    cfg["power"]["p_max_train_dBm"] = [args.power_dBm, args.power_dBm]
     cfg["beam_pilot"] = {"hidden": 192, "mmse_anchor": True}
     # The in-memory beam is assigned after construction, before any training slot.
     cfg["env"]["interface_overrides"]["bf_mode"] = "mmse"
@@ -48,15 +49,11 @@ def gain(env, placed, eta):
     return torch.where(leakage <= env.p_th * (1. + 1e-9), eta * torch.log2(1. + gamma).sum(-1), 0.)
 
 
-def reset(env, seed):
-    return env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
-
-
 def beam_fit(args, env, geometry, beam):
     optimizer = torch.optim.AdamW(beam.parameters(), lr=2e-4)
     records = []
     for episode in range(args.beam_rollouts):
-        obs = reset(env, 410000 + episode)
+        env.reset(seed=410000 + episode, p_max_dBm=args.power_dBm, mu_a=0., keep_positions=False)
         total = 0.
         for slot in range(args.slots):
             with torch.no_grad():
@@ -92,7 +89,7 @@ def candidate_scores(env, bank):
 def corpus(args, env, geometry):
     rows = []
     for episode in range(args.label_rollouts):
-        obs = reset(env, 420000 + episode)
+        obs = env.reset(seed=420000 + episode, p_max_dBm=args.power_dBm, mu_a=0., keep_positions=False)
         for slot in range(args.slots):
             gradient = geometry.gradient(env)
             base_targets = geometry.base_targets(env, gradient)
@@ -116,12 +113,23 @@ def prepare(args, device):
     if args.slots > env.N_s:
         raise ValueError("Training slots exceed episode length")
     geometry = Geometry()
-    beam = NeuralBeamformer(env.N, env.K, width=192, mmse_anchor=True).to(device)
-    beam.projection_ridge = 1e-3
+    if args.init_beam is None:
+        beam = NeuralBeamformer(env.N, env.K, width=192, mmse_anchor=True).to(device)
+        beam.projection_ridge = 1e-3
+    else:
+        beam = load_frozen_beamformer(str(args.init_beam.resolve()), env.N, env.K, device)
+        beam.requires_grad_(True).train()
     env.frozen_beamformer = beam
     records = beam_fit(args, env, geometry, beam)
     beam.eval().requires_grad_(False)
-    save_yaml({"system": cfg["system"], "beam_pilot": cfg["beam_pilot"]}, args.out / "config.yaml")
+    save_yaml({"system": cfg["system"], "beam_pilot": cfg["beam_pilot"],
+               "training": {"power_dBm": args.power_dBm, "virtual_mu": args.virtual_mu,
+                            "jam_dBm": cfg["monet"]["P_J_dBm"], "seed": 0,
+                            "beam_warm_start": args.init_beam is not None,
+                            "beam_seed_base": 410000, "label_seed_base": 420000,
+                            "batch": args.batch, "slots": args.slots,
+                            "beam_rollouts": args.beam_rollouts, "label_rollouts": args.label_rollouts,
+                            "stride": args.stride}}, args.out / "config.yaml")
     torch.save(dict(beamformer=beam.state_dict(), projection_ridge=beam.projection_ridge,
                     residual_scale=beam.residual_scale), args.out / "finetuned_leakage_projected.pt")
     write_csv(args.out / "beam.csv", records)
@@ -145,6 +153,10 @@ def prepare(args, device):
 
 def fit(args, device):
     set_global_seed(args.seed)
+    prepared = load_config(args.checkpoint_dir / "config.yaml")
+    condition = prepared.get("training")
+    if condition is not None and (condition["power_dBm"], condition["virtual_mu"]) != (args.power_dBm, args.virtual_mu):
+        raise ValueError("The source checkpoints were prepared for a different AP power or virtual AoD")
     saved = torch.load(args.checkpoint_dir / "labels.pt", map_location=device, weights_only=True)
     inputs, labels = saved["inputs"], saved["labels"]
     kind = "fourier" if args.kind == "physics" else "mlp"
@@ -163,29 +175,41 @@ def fit(args, device):
     selector_args = SimpleNamespace(batch=args.batch, slots=args.slots, stride=15, epochs=15,
                                     train_seed_base=438000 + args.seed * 1000, train_episodes=args.selector_episodes,
                                     checkpoint_dir=args.checkpoint_dir, out=args.out, model_seed=args.seed,
-                                    antennas=args.antennas, virtual_mu=MU)
+                                    antennas=args.antennas, virtual_mu=args.virtual_mu, power_dBm=args.power_dBm,
+                                    selector_validation_episodes=args.selector_validation_episodes,
+                                    selector_validation_seed_base=args.selector_validation_seed_base)
     fit_selector(selector_args, device, proposer=model.eval(), names=("physics",))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("prepare", "fit"))
-    parser.add_argument("--antennas", required=True, type=int, choices=(3, 4, 5, 7, 8))
+    parser.add_argument("--antennas", required=True, type=int, choices=range(3, 9))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path)
     parser.add_argument("--kind", choices=("physics", "mlp_physics"))
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--power-dBm", type=float, default=30.)
+    parser.add_argument("--virtual-mu", type=float, default=MU)
+    parser.add_argument("--init-beam", type=Path)
     parser.add_argument("--batch", type=int, default=20)
     parser.add_argument("--slots", type=int, default=150)
     parser.add_argument("--beam-rollouts", type=int, default=6)
     parser.add_argument("--label-rollouts", type=int, default=6)
     parser.add_argument("--stride", type=int, default=10)
     parser.add_argument("--selector-episodes", type=int, default=80)
+    parser.add_argument("--selector-validation-episodes", type=int, default=0)
+    parser.add_argument("--selector-validation-seed-base", type=int, default=510000)
     args = parser.parse_args()
     if min(args.batch, args.slots, args.beam_rollouts, args.label_rollouts, args.stride) < 1:
         parser.error("Positive training budgets are required")
-    if args.mode == "fit" and (not args.checkpoint_dir or not args.kind or args.selector_episodes % args.batch):
+    if not 0 <= args.virtual_mu <= .35:
+        parser.error("virtual-mu must be in [0, .35]")
+    if args.mode == "fit" and (
+        not args.checkpoint_dir or not args.kind or args.selector_episodes < 1 or args.selector_episodes % args.batch
+        or args.selector_validation_episodes < 0 or args.selector_validation_episodes % args.batch
+    ):
         parser.error("fit requires a checkpoint directory, kind and full selector batches")
     args.out.mkdir(parents=True, exist_ok=False)
     device = resolve_device(args.device)

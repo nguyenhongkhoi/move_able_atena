@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import math
 import time
 from pathlib import Path
 
@@ -100,7 +101,7 @@ def collect(args, device, *, condition, seed_base, episodes, proposer=None):
     parts = []
     for batch_index in range(episodes // args.batch):
         seed = seed_base + batch_index
-        obs = env.reset(seed=seed, p_max_dBm=30., mu_a=0., keep_positions=False)
+        obs = env.reset(seed=seed, p_max_dBm=getattr(args, "power_dBm", 30.), mu_a=0., keep_positions=False)
         for slot in range(args.slots):
             if slot % args.stride == 0:
                 raw, placed, gradient, _, valid = candidate_bank(env, policy, obs)
@@ -118,6 +119,19 @@ def context_only(data, physics_dim=PHYSICS_DIM):
     return F.pad(data[..., :-physics_dim], (0, physics_dim))
 
 
+@torch.no_grad()
+def checkpoint_validation(args, env, policy, model, name, episodes):
+    total = torch.zeros((), dtype=torch.float64, device=env.device)
+    for batch_index in range(episodes // args.batch):
+        obs = env.reset(seed=args.selector_validation_seed_base + batch_index,
+                        p_max_dBm=args.power_dBm, mu_a=0., keep_positions=False)
+        for _ in range(args.slots):
+            raw, _ = rank_action(env, policy, obs, model, name)
+            obs, _, _, _, info = env.step_controls(T_raw=raw)
+            total += info["R_sum_covert"].sum()
+    return (total / (episodes * args.slots)).item()
+
+
 def fit(args, device, *, proposer=None, names=MODELS):
     data, valid, gains = collect(args, device, condition="nominal",
                                  seed_base=args.train_seed_base, episodes=args.train_episodes, proposer=proposer)
@@ -127,11 +141,20 @@ def fit(args, device, *, proposer=None, names=MODELS):
     torch.manual_seed(model_seed)
     initial = make_ranker(data.shape[-1]).to(device)
     models, logs = {}, []
+    validation_episodes = getattr(args, "selector_validation_episodes", 0)
+    validation_log = []
+    selected_epochs = {}
+    if validation_episodes:
+        validation_env = make_environment(args.checkpoint_dir, "nominal", args.batch, device,
+                                          antennas=args.antennas, virtual_aod_mu=args.virtual_mu)
+        validation_policy = FourierCachePolicy(validation_env, args.checkpoint_dir, proposer=proposer)
     for name in names:
         model = copy.deepcopy(initial)
         inputs = data if name == "physics" else context_only(data, getattr(args, "antennas", 6) + 7)
         optimizer = torch.optim.AdamW(model.parameters(), lr=8e-4)
         generator = torch.Generator(device=device).manual_seed(model_seed)
+        best_score = -float("inf")
+        best_state = None
         for epoch in range(args.epochs):
             order = torch.randperm(len(inputs), device=device, generator=generator)
             for indices in order.split(64):
@@ -145,10 +168,33 @@ def fit(args, device, *, proposer=None, names=MODELS):
             with torch.no_grad():
                 loss = F.smooth_l1_loss(model(inputs).squeeze(-1)[valid], gains[valid])
                 logs.append(dict(method=name, epoch=epoch + 1, states=len(inputs), loss=loss.item()))
+            if validation_episodes and ((epoch + 1) % 5 == 0 or epoch + 1 == args.epochs):
+                score = checkpoint_validation(args, validation_env, validation_policy, model.eval(),
+                                              name, validation_episodes)
+                if not math.isfinite(score):
+                    raise RuntimeError("Nonfinite selector validation rate")
+                if score > best_score:
+                    best_score = score
+                    best_state = copy.deepcopy(model.state_dict())
+                    selected_epochs[name] = epoch + 1
+                validation_log.append(dict(method=name, epoch=epoch + 1, mean_covert_sum_rate=score,
+                                           seed_base=args.selector_validation_seed_base,
+                                           episodes=validation_episodes))
+                print(f"SELECT {name} epoch={epoch + 1} rate={score:.6f}", flush=True)
+                model.train()
+        if best_state is not None:
+            model.load_state_dict(best_state)
         models[name] = model.eval()
     write_csv(args.out / "train.csv", logs)
-    torch.save({"input_dim": data.shape[-1],
-                "models": {name: model.state_dict() for name, model in models.items()}}, args.out / "rankers.pt")
+    checkpoint = {"input_dim": data.shape[-1], "models": {name: model.state_dict() for name, model in models.items()}}
+    if validation_log:
+        for row in validation_log:
+            row["selected"] = row["epoch"] == selected_epochs[row["method"]]
+        write_csv(args.out / "checkpoint_validation.csv", validation_log)
+        checkpoint["selected_epochs"] = selected_epochs
+        checkpoint["training_seed_base"] = args.train_seed_base
+        checkpoint["validation_seed_base"] = args.selector_validation_seed_base
+    torch.save(checkpoint, args.out / "rankers.pt")
     return models
 
 
