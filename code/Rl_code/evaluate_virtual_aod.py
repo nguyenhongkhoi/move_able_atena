@@ -466,7 +466,8 @@ def main():
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
     run.add_argument("--methods", nargs="+",
-                     choices=(*METHODS, "mlp_physics", "vqc_physics", "ppo_mlp", *ADDED_BASELINES, *ZERO_AOD_VARIANTS,
+                     choices=(*METHODS, "mlp_physics", "vqc_physics", "mps_physics", "ppo_mlp", *ADDED_BASELINES,
+                              *ZERO_AOD_VARIANTS,
                               *PGA_DIAG_METHODS),
                      default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
