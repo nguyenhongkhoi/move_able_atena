@@ -141,7 +141,7 @@ def main():
     for name in ("checkpoint-dir", "proposer", "out"):
         selector.add_argument(f"--{name}", required=True, type=Path)
     selector.add_argument("--device", default="cuda:0")
-    selector.add_argument("--kind", choices=("fourier", "mlp"), default="mlp")
+    selector.add_argument("--kind", choices=("fourier", "mlp", "mps"), default="mlp")
     selector.add_argument("--model-seed", type=int, default=0)
     selector.add_argument("--batch", type=int, default=20)
     selector.add_argument("--train-episodes", type=int, default=80)

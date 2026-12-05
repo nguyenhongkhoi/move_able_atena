@@ -47,6 +47,10 @@ class MPSMaskRanker(nn.Module):
         angles = torch.pi * self.encoder(inputs).tanh()
         return torch.cat((angles.sin(), angles.cos()), dim=-1)
 
+    def context_features(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Ngữ cảnh cho critic riêng của MPS: chính các kỳ vọng <X>, <Z> (48 chiều)."""
+        return self.features(inputs)
+
     def tensors(self, inputs: torch.Tensor) -> torch.Tensor:
         """A_n[b](x): [B, N, 2, D, D]."""
         B, N, D = inputs.shape[0], self.antennas, self.bond
