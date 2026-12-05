@@ -16,6 +16,7 @@ from envs.beamforming import sinr
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import CandidateRanker, FourierCachePolicy, FourierMaskRanker, movement, pick
 from networks.mlp_mask_ranker import MLPMaskRanker
+from networks.mps_mask_ranker import MPSMaskRanker
 from networks.neural_beamforming import NeuralBeamformer, load_frozen_beamformer
 from study_fourier_physics_features import fit as fit_selector
 
@@ -159,6 +160,9 @@ def fit(args, device):
         raise ValueError("The source checkpoints were prepared for a different AP power or virtual AoD")
     saved = torch.load(args.checkpoint_dir / "labels.pt", map_location=device, weights_only=True)
     inputs, labels = saved["inputs"], saved["labels"]
+    if args.kind == "mps_physics":
+        fit_mps(args, device, inputs, labels)
+        return
     kind = "fourier" if args.kind == "physics" else "mlp"
     factory = FourierMaskRanker if kind == "fourier" else MLPMaskRanker
     model = factory(inputs.shape[1], args.antennas).to(device)
@@ -181,13 +185,46 @@ def fit(args, device):
     fit_selector(selector_args, device, proposer=model.eval(), names=("physics",))
 
 
+def fit_mps(args, device, inputs, labels):
+    """MPS D = --bond: cùng công thức fit như bản N = 6 (train_mlp_physics fit-mask --kind mps),
+    critic riêng trên ngữ cảnh <X>, <Z> của MPS theo đúng giao thức critic của Fourier ở N này."""
+    if labels.shape[1] != 2 ** args.antennas:
+        raise ValueError("Mask labels do not match the antenna count")
+    torch.manual_seed(args.seed)
+    model = MPSMaskRanker(inputs.shape[1], args.antennas, bond=args.bond).to(device)
+    target = (labels.float() / .25).softmax(dim=1)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
+    generator = torch.Generator(device=device).manual_seed(args.seed)
+    logs = []
+    for epoch in range(20):
+        for idx in torch.randperm(len(inputs), device=device, generator=generator).split(128):
+            loss = -(target[idx] * F.log_softmax(model(inputs[idx]), dim=1)).sum(dim=1).mean()
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+            optimizer.step()
+        logs.append(dict(epoch=epoch + 1, kind="mps", bond=args.bond, antennas=args.antennas,
+                         train_seed=args.seed, loss=loss.item(), examples=len(inputs)))
+    write_csv(args.out / "train.csv", logs)
+    torch.save(dict(model=model.state_dict(), input_dim=inputs.shape[1], kind="mps", train_seed=args.seed,
+                    bond=args.bond, antennas=args.antennas), args.out / "mps.pt")
+    selector_args = SimpleNamespace(batch=args.batch, slots=args.slots, stride=15, epochs=15,
+                                    train_seed_base=438000 + args.seed * 1000, train_episodes=args.selector_episodes,
+                                    checkpoint_dir=args.checkpoint_dir, out=args.out, model_seed=args.seed,
+                                    antennas=args.antennas, virtual_mu=args.virtual_mu, power_dBm=args.power_dBm,
+                                    selector_validation_episodes=args.selector_validation_episodes,
+                                    selector_validation_seed_base=args.selector_validation_seed_base)
+    fit_selector(selector_args, device, proposer=model.eval(), names=("physics",))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("prepare", "fit"))
     parser.add_argument("--antennas", required=True, type=int, choices=range(3, 9))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path)
-    parser.add_argument("--kind", choices=("physics", "mlp_physics"))
+    parser.add_argument("--kind", choices=("physics", "mlp_physics", "mps_physics"))
+    parser.add_argument("--bond", type=int, default=4, help="Bond dimension D of the MPS proposer")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--power-dBm", type=float, default=30.)

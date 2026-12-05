@@ -56,14 +56,17 @@ def fit_seeded_mask(args):
     args.out.mkdir(parents=True, exist_ok=False)
     data = torch.load(args.dataset, map_location="cpu", weights_only=True)
     inputs, labels = data["inputs"], data["labels"]
-    if args.kind in ("vqc", "mps") and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 64)):
+    if args.kind == "vqc" and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 64)):
         raise ValueError("VQC mask training requires a six-antenna dataset with 64 scores per observation")
+    antennas = labels.shape[1].bit_length() - 1
+    if args.kind == "mps" and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 2 ** antennas)):
+        raise ValueError("MPS mask training requires 2^N scores per observation")
     device = torch.device(args.device)
     inputs, labels = inputs.to(device), labels.to(device)
     targets = F.softmax(labels / .25, dim=1)
     torch.manual_seed(args.model_seed)
     factories = {"fourier": FourierMaskRanker, "mlp": MLPMaskRanker, "vqc": VQCMaskRanker,
-                 "mps": lambda dim: MPSMaskRanker(dim, bond=args.bond)}
+                 "mps": lambda dim: MPSMaskRanker(dim, antennas, bond=args.bond)}
     model = factories[args.kind](inputs.shape[1]).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
     generator = torch.Generator(device=device).manual_seed(args.model_seed)
@@ -79,7 +82,8 @@ def fit_seeded_mask(args):
                          examples=len(inputs), parameters=sum(p.numel() for p in model.parameters())))
     write_csv(args.out / "train.csv", logs)
     torch.save(dict(model=model.state_dict(), input_dim=inputs.shape[1], kind=args.kind,
-                    train_seed=args.model_seed, bond=args.bond if args.kind == "mps" else None),
+                    train_seed=args.model_seed, bond=args.bond if args.kind == "mps" else None,
+                    antennas=antennas if args.kind == "mps" else None),
                args.out / f"{args.kind}.pt")
     print(f"MASK_FIT_DONE {args.kind} seed={args.model_seed}", flush=True)
 
@@ -97,7 +101,7 @@ def load_mask_proposer(path, device, kind):
     elif kind == "mps":
         if saved.get("kind") != "mps":
             raise ValueError("Expected an MPS mask checkpoint from fit-mask --kind mps")
-        model = MPSMaskRanker(saved["input_dim"], bond=saved["bond"])
+        model = MPSMaskRanker(saved["input_dim"], saved.get("antennas") or 6, bond=saved["bond"])
     else:
         model = FourierMaskRanker(saved["input_dim"], saved.get("antennas", 6))
     model.load_state_dict(saved["model"])

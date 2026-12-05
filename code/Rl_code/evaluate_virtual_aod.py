@@ -349,6 +349,8 @@ def run_group(args):
             proposers["vqc_physics"] = VQCFourierContextProposer(mask_ranker, reference)
         if {"mps_physics", "mps_own_physics"}.intersection(args.methods):
             mps = load_mask_proposer(args.mps_proposer, device, "mps")
+            if mps.antennas != args.antennas:
+                raise ValueError("The MPS checkpoint was fitted for a different antenna count")
             if mps.encoder.in_features != reference.encoder.in_features:
                 raise ValueError("MPS and Fourier mask checkpoints expect different observation dimensions")
             # mps_physics: MPS chỉ thay bộ chấm mask, critic giữ ngữ cảnh Fourier như phép đối chứng VQC
@@ -521,9 +523,8 @@ def main():
             run.error("--rankers is required for the shared physics critic")
         if "vqc_physics" in args.methods and (args.antennas != 6 or args.vqc_proposer is None):
             run.error("vqc_physics requires --antennas 6 and --vqc-proposer")
-        if {"mps_physics", "mps_own_physics"}.intersection(args.methods) and (
-                args.antennas != 6 or args.mps_proposer is None):
-            run.error("mps_physics requires --antennas 6 and --mps-proposer")
+        if {"mps_physics", "mps_own_physics"}.intersection(args.methods) and args.mps_proposer is None:
+            run.error("mps_physics and mps_own_physics require --mps-proposer")
         if "mps_own_physics" in args.methods and args.mps_rankers is None:
             run.error("mps_own_physics requires --mps-rankers")
         if set(ZERO_AOD_VARIANTS).intersection(args.methods) and (args.nominal or set(args.mu) != {0.}):
