@@ -205,7 +205,7 @@ def fit_mps(args, device, inputs, labels):
             optimizer.step()
         logs.append(dict(epoch=epoch + 1, kind="mps", bond=args.bond, antennas=args.antennas,
                          train_seed=args.seed, loss=loss.item(), examples=len(inputs)))
-    write_csv(args.out / "train.csv", logs)
+    write_csv(args.out / "mps_train.csv", logs)  # train.csv là log của critic
     torch.save(dict(model=model.state_dict(), input_dim=inputs.shape[1], kind="mps", train_seed=args.seed,
                     bond=args.bond, antennas=args.antennas), args.out / "mps.pt")
     selector_args = SimpleNamespace(batch=args.batch, slots=args.slots, stride=15, epochs=15,
