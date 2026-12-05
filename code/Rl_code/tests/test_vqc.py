@@ -7,7 +7,9 @@ import pytest
 import torch
 
 from networks.factory import build_actor, build_critic, matched_width, n_params
+from networks.fourier_cache_motion import FourierMaskRanker
 from networks.vqc import VQC_DEFAULTS, QuantumGaussianActor, QuantumValueNet, VQCircuit, _ring_pairs
+from networks.vqc_mask_ranker import VQCFourierContextProposer, VQCMaskRanker
 
 
 def _ry(a):
@@ -27,7 +29,7 @@ def _kron_all(ms):
     return out
 
 
-def _dense_z(circ: VQCircuit, s: torch.Tensor) -> torch.Tensor:
+def _dense_probabilities(circ: VQCircuit, s: torch.Tensor, readout_y=None) -> torch.Tensor:
     """Tham chiếu: ma trận 2^n × 2^n đầy đủ (qubit 0 = thừa số kron đầu tiên)."""
     n, L = circ.n, circ.L
     phi = circ.angles(s.unsqueeze(0).float())[0].double()           # [L, n, 2]
@@ -36,8 +38,6 @@ def _dense_z(circ: VQCircuit, s: torch.Tensor) -> torch.Tensor:
     psi = torch.zeros(2 ** n, dtype=torch.complex128)
     psi[0] = 1
     psi = _kron_all([H] * n) @ psi
-    I2 = torch.eye(2, dtype=torch.complex128)
-    CZ = torch.diag(torch.tensor([1, 1, 1, -1], dtype=torch.complex128))
     for l in range(L):
         ms = [_rz(th[l, i, 1].item()) @ _ry(th[l, i, 0].item()) @ _rz(phi[l, i, 1].item()) @ _ry(phi[l, i, 0].item())
               for i in range(n)]
@@ -51,14 +51,20 @@ def _dense_z(circ: VQCircuit, s: torch.Tensor) -> torch.Tensor:
                 if ba and bb:
                     d[k] = -1
             psi = d * psi
-    p = psi.abs() ** 2
+    if readout_y is not None:
+        psi = _kron_all([_ry(angle.item()) for angle in readout_y]) @ psi
+    return psi.abs().square()
+
+
+def _dense_z(circ: VQCircuit, s: torch.Tensor) -> torch.Tensor:
+    n = circ.n
+    p = _dense_probabilities(circ, s)
     zs = []
     for i in range(n):
         zs.append(sum(p[k] * (1 - 2 * ((k >> (n - 1 - i)) & 1)) for k in range(2 ** n)))
     for i in range(n - 1):
         zs.append(sum(p[k] * (1 - 2 * ((k >> (n - 1 - i)) & 1)) * (1 - 2 * ((k >> (n - 2 - i)) & 1))
                       for k in range(2 ** n)))
-    del I2, CZ
     return torch.stack([torch.as_tensor(z) for z in zs]).float()
 
 
@@ -82,6 +88,27 @@ def test_initial_state_plus():
     with torch.no_grad():
         circ.enc.weight.zero_()
     assert torch.allclose(circ(torch.randn(2, 3)), torch.zeros(2, 7), atol=1e-6)
+
+
+def test_mask_vqc_probabilities_and_gradients():
+    torch.manual_seed(7)
+    proposer = VQCMaskRanker(153)
+    inputs = torch.randn(2, 153)
+    logits = proposer(inputs)
+    assert logits.shape == (2, 64)
+    probabilities = logits.softmax(-1)
+    for i, obs in enumerate(inputs):
+        dense = _dense_probabilities(proposer.circuit, obs, proposer.readout_y)
+        torch.testing.assert_close(probabilities[i], dense.float(), atol=1e-6, rtol=1e-5)
+    torch.nn.functional.cross_entropy(logits, torch.tensor([9, 43])).backward()
+    for parameter in (proposer.circuit.enc.weight, proposer.circuit.theta, proposer.readout_y):
+        assert parameter.grad is not None
+        assert parameter.grad.isfinite().all() and parameter.grad.abs().sum() > 0
+
+    reference = FourierMaskRanker(153)
+    combined = VQCFourierContextProposer(proposer, reference)
+    torch.testing.assert_close(combined(inputs), logits)
+    torch.testing.assert_close(combined.context_features(inputs), reference.context_features(inputs))
 
 
 def test_gradients_and_shapes():

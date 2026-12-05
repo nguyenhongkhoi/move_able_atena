@@ -110,7 +110,15 @@ class VQCircuit(nn.Module):
         rest = torch.zeros(B, self.L - 1, self.n, 2, dtype=phi.dtype, device=phi.device)
         return torch.cat([phi, rest], dim=1)
 
-    def forward(self, s: torch.Tensor) -> torch.Tensor:
+    def _apply_gate(self, psi: torch.Tensor, gate: torch.Tensor, qubit: int) -> torch.Tensor:
+        batch = psi.shape[0]
+        left, right = 2 ** qubit, 2 ** (self.n - 1 - qubit)
+        state = psi.view(batch, left, 2, right).transpose(2, 3).reshape(batch, -1, 2)
+        state = torch.bmm(state, gate.transpose(-1, -2))
+        return state.view(batch, left, right, 2).transpose(2, 3).reshape(batch, 2 ** self.n)
+
+    def basis_probabilities(self, s: torch.Tensor, *, readout_y: torch.Tensor | None = None) -> torch.Tensor:
+        """Born probabilities in computational-basis order, preserving batch dimensions."""
         lead = s.shape[:-1]
         s = s.reshape(-1, s.shape[-1]).float()
         B, n = s.shape[0], self.n
@@ -123,14 +131,17 @@ class VQCircuit(nn.Module):
         cz = self.cz_phase.to(torch.complex64)
         for l in range(self.L):
             for q in range(n):
-                # trục của qubit q -> cuối, nhân với M^T theo batch
-                t = psi.view(B, 2 ** q, 2, 2 ** (n - 1 - q)).transpose(2, 3).reshape(B, -1, 2)
-                t = torch.bmm(t, M[:, l, q].transpose(-1, -2))
-                psi = t.view(B, 2 ** q, 2 ** (n - 1 - q), 2).transpose(2, 3).reshape(B, dim)
+                psi = self._apply_gate(psi, M[:, l, q], q)
             psi = psi * cz
+        if readout_y is not None:
+            readout_gates = self._ry(readout_y)
+            for q in range(n):
+                psi = self._apply_gate(psi, readout_gates[q].expand(B, -1, -1), q)
         probs = psi.real ** 2 + psi.imag ** 2                            # [B, 2^n]
-        z = probs @ self.obs_sign                                        # [B, 2n-1]
-        return z.view(*lead, -1)
+        return probs.view(*lead, dim)
+
+    def forward(self, s: torch.Tensor) -> torch.Tensor:
+        return self.basis_probabilities(s) @ self.obs_sign
 
 
 class QuantumGaussianActor(nn.Module):

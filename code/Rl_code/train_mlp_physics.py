@@ -1,4 +1,4 @@
-"""Fit a matched classical mask encoder and its physics selector in separate processes."""
+"""Fit Fourier, MLP, or VQC mask encoders and classical physics selectors."""
 
 import argparse
 from argparse import Namespace
@@ -8,6 +8,7 @@ import sys
 import torch
 
 from networks.mlp_mask_ranker import MLPMaskRanker, load_mlp_proposer
+from networks.vqc_mask_ranker import VQCMaskRanker
 
 
 def original_mask_data(args):
@@ -54,12 +55,14 @@ def fit_seeded_mask(args):
     args.out.mkdir(parents=True, exist_ok=False)
     data = torch.load(args.dataset, map_location="cpu", weights_only=True)
     inputs, labels = data["inputs"], data["labels"]
+    if args.kind == "vqc" and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 64)):
+        raise ValueError("VQC mask training requires a six-antenna dataset with 64 scores per observation")
     device = torch.device(args.device)
     inputs, labels = inputs.to(device), labels.to(device)
     targets = F.softmax(labels / .25, dim=1)
     torch.manual_seed(args.model_seed)
-    factory = FourierMaskRanker if args.kind == "fourier" else MLPMaskRanker
-    model = factory(inputs.shape[1]).to(device)
+    factories = {"fourier": FourierMaskRanker, "mlp": MLPMaskRanker, "vqc": VQCMaskRanker}
+    model = factories[args.kind](inputs.shape[1]).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
     generator = torch.Generator(device=device).manual_seed(args.model_seed)
     logs = []
@@ -84,7 +87,12 @@ def load_mask_proposer(path, device, kind):
     from networks.fourier_cache_motion import FourierMaskRanker
 
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    model = FourierMaskRanker(saved["input_dim"], saved.get("antennas", 6))
+    if kind == "vqc":
+        if saved.get("kind") != "vqc":
+            raise ValueError("Expected a VQC mask checkpoint from fit-mask --kind vqc")
+        model = VQCMaskRanker(saved["input_dim"])
+    else:
+        model = FourierMaskRanker(saved["input_dim"], saved.get("antennas", 6))
     model.load_state_dict(saved["model"])
     return model.to(device).eval().requires_grad_(False)
 
@@ -116,7 +124,7 @@ def main():
     fit = stages.add_parser("fit-mask")
     fit.add_argument("--dataset", required=True, type=Path)
     fit.add_argument("--out", required=True, type=Path)
-    fit.add_argument("--kind", choices=("fourier", "mlp"), required=True)
+    fit.add_argument("--kind", choices=("fourier", "mlp", "vqc"), required=True)
     fit.add_argument("--model-seed", type=int, required=True)
     fit.add_argument("--device", default="cuda:0")
     fit.add_argument("--epochs", type=int, default=20)

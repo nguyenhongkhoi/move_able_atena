@@ -29,6 +29,19 @@ Các số so sánh ở điều kiện nominal là **covert sum rate hiệu dụn
 | `monet_fourier_zero_aod_20261205011640` (`exp/monet-fourier-zero-aod`) | Giữ selector và checkpoint gốc, đổi chéo bộ chọn vị trí và beamformer với PGA–WMMSE. Thử một vòng WMMSE từ beam học ở vị trí đã chốt, nhận theo rate ước lượng sau chi. | Xong [CSV/LOG]. Bản warm tăng 0,266 bit/s/Hz, lấy lại 26,1% khoảng hụt, thêm 1,46 ms/slot. Đổi riêng vị trí sang PGA tăng 0,607. Xem `results_monet_watchers/monet_fourier_zero_aod_20261205011640/`. |
 | `monet_fourier_phase3_20261205021344` (`exp/monet-fourier-phase3`) | Đóng băng selector Fourier + physics. Học chung một lớp beam cuối trên dữ liệu Phase 2, sau đó thử hai mạng chỉnh vị trí cùng dữ liệu, beam và cấu hình, với giới hạn mỗi anten bằng 20% hoặc 10% của bước tối đa. Mục tiêu là covert sum-rate sau chi và chi phí di chuyển. | Xong [CSV/LOG]. Dừng hướng này. Cả ba bản Phase 3 chọn epoch 0, validation AoD 0 cùng 13,1968 bit/s/Hz, 0% vi phạm và residual thực bằng 0. Bản 10% giảm holdout ít hơn 20% ở cuối train. Phép thử chưa xác định được giới hạn bước tốt nhất. Nguồn `results_monet_watchers/monet_fourier_phase3_20261205021344/`. |
 | `monet_paper_sweeps_20261205032315` (`exp/monet-paper-sweeps`) | 7 phương pháp, seed 0–4, K=3, virtual AoD 0,05. Quét N=3,4,5,7,8 ở AP 30 dBm và jam 20 dBm. Quét AP −5 đến 30 dBm, bước 5 dB, và jammer −10/0/10/20/30 dBm, tại N=6. | 560 điểm mới, 35 điểm cấu hình gốc lấy bảng năm seed. Mạng Fourier/MLP ở N mới có cùng kiểu kiến trúc, kích thước đầu ra 2^N, bộ beam và ranker chung huấn luyện lại theo N, rồi fit từng seed. N=6 dùng checkpoint đã đánh giá. Kết quả giữ riêng seed, episode và slot. |
+| Chưa có run ID (`exp/monet-vqc-mask-physics`) | Đối chứng chỉ thay bộ chấm 64 mask Fourier bằng xác suất đo từ VQC 6 qubit, hai lớp. Giữ top 4, ranker nền, đặc trưng Fourier 72 chiều của critic, trọng số critic, kiểm tra vật lý, beamformer và phép co. Khác `exp/monet-vqc-shortlist` ở chỗ dùng cùng bộ chọn physics của Proposed hiện tại. | Chuẩn bị code. Sàng lọc seed 0 ở (N=6), (K=3), AP 30 dBm, jammer 20 dBm, virtual AoD 0 và 0,05. Ghép cặp validation seed base 200000, 200 episode mỗi mốc. Mức cải thiện sàng lọc là 0,3 bit/s/Hz. |
+
+### Chạy phép đối chứng VQC
+
+Dùng cùng `dataset.pt` của phép thử mask và cùng `rankers.pt` của Fourier + physics seed 0. Thư mục checkpoint chung chứa `w256.pt`, `fourier.pt` và `finetuned_leakage_projected.pt`. Các đường dẫn `inputs/` bên dưới minh họa vị trí đặt các tệp này trên máy chạy.
+
+```powershell
+& $RunPython code/Rl_code/train_mlp_physics.py fit-mask --dataset inputs/labels/dataset.pt --out results/vqc_mask_seed0/fit --kind vqc --model-seed 0 --device cuda:0 --epochs 20
+& $RunPython code/Rl_code/evaluate_virtual_aod.py evaluate --checkpoint-dir inputs/shared --rankers inputs/physics_seed0/rankers.pt --vqc-proposer results/vqc_mask_seed0/fit/vqc.pt --out results/vqc_mask_seed0/validation --methods physics vqc_physics --antennas 6 --power-dBm 30 --jam-dBm 20 --mu 0 0.05 --train-seed 0 --seed-base 200000 --episodes 200 --batch 20 --device cuda:0
+& $RunPython code/Rl_code/evaluate_virtual_aod.py evaluate --checkpoint-dir inputs/shared --rankers inputs/physics_seed0/rankers.pt --vqc-proposer results/vqc_mask_seed0/fit/vqc.pt --out results/vqc_mask_seed0/timing --methods physics vqc_physics --antennas 6 --power-dBm 30 --jam-dBm 20 --mu 0.05 --train-seed 0 --seed-base 200000 --episodes 10 --batch 1 --timing --device cpu
+```
+
+Đặt `$RunPython` là đường dẫn đầy đủ của Python trong venv. Nếu checkpoint Fourier gốc được lưu riêng khỏi `inputs/shared/fourier.pt`, truyền cùng `--fourier-proposer` vào hai lệnh đánh giá. Đọc `summary.csv` cho rate, vi phạm và ms/slot, `paired.csv` cho chênh lệch và CI 95% ghép cặp. VQC tính trên mô phỏng statevector PyTorch.
 
 ## Các hướng MONET đã có trước chuỗi thử Fourier
 
