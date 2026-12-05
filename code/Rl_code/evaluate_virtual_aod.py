@@ -21,6 +21,7 @@ from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
 from networks.vqc_mask_ranker import VQCFourierContextProposer
 from study_fourier_physics_features import make_ranker, rank_action
+from diag_pga_multistart import PGAGlobalPlanner, PGAMultiStart
 from train_mlp_physics import load_mask_proposer
 
 sys.path.insert(0, str(BASELINE_DIR))
@@ -34,6 +35,8 @@ METHODS = ("fourier", "physics", "pga_wmmse")
 PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
+# Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
+PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics")
@@ -82,12 +85,12 @@ def make_environment(args, method, mu, device):
             cfg["time"]["keep_positions"] = False
             cfg["eval"].update(eval_seed_base=args.seed_base, eval_batch=20,
                                tune_seed_offset=1_000_000, n_tune_ep=args.tune_episodes)
-    elif method in PGA_METHODS:
+    elif method in (*PGA_METHODS, *PGA_DIAG_METHODS):
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
             "pos_action": "pga_guided", "bf_mode": "learned" if method == "pga_frozen" else "wmmse",
             "use_margin": False,
         })
-    if method not in (*CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse"):
+    if method not in (*CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
         cfg["env"]["frozen_beamformer_checkpoint"] = str(
             (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
@@ -146,9 +149,13 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             cfg["fpa_wmmse"]["selected_a_mu"] = policy.a_mu
     elif method in PGA_METHODS:
         policy = GSFullPolicy(cfg, device)
+    elif method == "pga_global":
+        policy = PGAGlobalPlanner(starts=args.global_starts, iters=args.global_iters)
+    elif method in PGA_DIAG_METHODS:
+        policy = PGAMultiStart(starts=1 if method == "pga_ms1" else args.local_starts)
     else:
         policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS, *PGA_DIAG_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
@@ -161,7 +168,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         del reference
         print(f"PAIRING PASS {method} mu={point} obs_dim={env.obs_dim} act_dim={env.act_dim}", flush=True)
     checkpoint_run = args.ppo_run.name if method in CHECKPOINT_METHODS else ""
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *PGA_METHODS, *FOURIER_BEAM_VARIANTS):
+    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *PGA_METHODS, *FOURIER_BEAM_VARIANTS,
+                  *PGA_DIAG_METHODS):
         cfg["reproducibility"] = dict(train_seed=args.train_seed, checkpoint_run=checkpoint_run,
                                       checkpoint=args.ppo_checkpoint if checkpoint_run else "", seed_base=args.seed_base,
                                       eval_p_max_dBm=power)
@@ -187,6 +195,10 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             cfg["reproducibility"]["warm_wmmse_iters"] = 1
         elif method == "physics_wmmse":
             cfg["reproducibility"]["execution_beamformer"] = "wmmse"
+        if method in PGA_DIAG_METHODS:
+            cfg["reproducibility"]["diagnostic"] = dict(
+                policy=type(policy).__name__, starts=policy.starts,
+                global_iters=getattr(policy, "iters", None), seed_offset=policy.seed_offset)
         save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
@@ -210,13 +222,17 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         seed = args.seed_base + batch
         if hasattr(policy, "reset_episode"):
             policy.reset_episode(env)
+        if method in PGA_DIAG_METHODS:
+            policy.reset_seed(seed)
         obs = env.reset(seed=seed, p_max_dBm=power, mu_a=0., keep_positions=False)
         metrics = totals.new_zeros((args.batch, len(columns)))
         for slot in range(n_slots):
             changed = torch.zeros(args.batch, dtype=torch.bool, device=device)
             obs_time = env.last_obs_time if timing else 0.
             start = time.perf_counter() if timing else 0.
-            if env_step_policy or method in SOLVER_METHODS:
+            if method in PGA_DIAG_METHODS:
+                action, changed = policy.act(env)
+            elif env_step_policy or method in SOLVER_METHODS:
                 action = policy.act(env, obs)
             else:
                 if method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
@@ -224,7 +240,9 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 else:
                     action = policy.act(env, obs)["T_raw"]
             elapsed = time.perf_counter() - start if timing else 0.
-            if env_step_policy:
+            if method in PGA_DIAG_METHODS:
+                obs, _, _, _, info = env.step_controls(T_raw=action)
+            elif env_step_policy:
                 obs, _, _, _, info = env.step(action)
             elif method in SOLVER_METHODS:
                 obs, _, _, _, info = env.step_controls(**action)
@@ -316,7 +334,8 @@ def run_group(args):
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
     if ("vqc_physics" in args.methods or set(ZERO_AOD_VARIANTS).intersection(args.methods)
-            or {"physics", "pga_wmmse"}.issubset(args.methods)):
+            or {"physics", "pga_wmmse"}.issubset(args.methods)
+            or ("pga_wmmse" in args.methods and set(PGA_DIAG_METHODS).intersection(args.methods))):
         histories = {}
         for row in episodes:
             key = (row["seed"], row["instance"])
@@ -324,7 +343,8 @@ def run_group(args):
         contrasts = (("pga_wmmse", "physics"), ("physics_wmmse", "physics"), ("pga_frozen", "physics"),
                      ("pga_wmmse", "physics_wmmse"), ("pga_wmmse", "pga_frozen"),
                      ("physics_warm1", "physics"), ("physics_warm1", "pga_wmmse"),
-                     ("vqc_physics", "physics"))
+                     ("vqc_physics", "physics"),
+                     *((name, "pga_wmmse") for name in PGA_DIAG_METHODS))
         pairs = [paired_row(histories, method, mu, ref, mu) for mu in dict.fromkeys(args.mu)
                  for method, ref in contrasts if (method, mu) in histories and (ref, mu) in histories]
         if pairs:
@@ -418,7 +438,8 @@ def main():
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
     run.add_argument("--methods", nargs="+",
-                     choices=(*METHODS, "mlp_physics", "vqc_physics", "ppo_mlp", *ADDED_BASELINES, *ZERO_AOD_VARIANTS),
+                     choices=(*METHODS, "mlp_physics", "vqc_physics", "ppo_mlp", *ADDED_BASELINES, *ZERO_AOD_VARIANTS,
+                              *PGA_DIAG_METHODS),
                      default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
     run.add_argument("--antennas", type=int, choices=range(3, 9), default=6)
@@ -432,6 +453,9 @@ def main():
     run.add_argument("--batch", type=int, default=20)
     run.add_argument("--slots", type=int)
     run.add_argument("--check-pairing", action="store_true")
+    run.add_argument("--local-starts", type=int, default=8, help="Số điểm xuất phát của pga_ms8")
+    run.add_argument("--global-starts", type=int, default=32, help="Số bố trí ngẫu nhiên của pga_global")
+    run.add_argument("--global-iters", type=int, default=40, help="Số bước leo dốc của pga_global")
     run.add_argument("--timing", action="store_true")
     run.add_argument("--nominal", action="store_true", help="Use native AoD rather than the virtual sweep")
     run.set_defaults(func=run_group)
