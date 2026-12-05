@@ -33,11 +33,14 @@ from fpa_wmmse.policy import FPAWMMSEPolicy
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
 # mps_physics: MPS chấm mask, critic Fourier dùng chung; mps_own_physics: critic riêng trên ngữ cảnh MPS
-PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics", "mps_physics", "mps_own_physics", "mps_own_wmmse")
-MPS_METHODS = ("mps_physics", "mps_own_physics", "mps_own_wmmse")
-MPS_OWN_METHODS = ("mps_own_physics", "mps_own_wmmse")
+PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics", "mps_physics", "mps_own_physics", "mps_own_wmmse",
+                   "mps_own_warm1")
+MPS_OWN_METHODS = ("mps_own_physics", "mps_own_wmmse", "mps_own_warm1")
+MPS_METHODS = ("mps_physics", *MPS_OWN_METHODS)
 # Chẩn đoán: giữ bộ chọn vị trí, thay beamformer học được bằng WMMSE (như PGA) lúc thực thi
 WMMSE_EXECUTION = ("physics_wmmse", "mps_own_wmmse")
+# Beamformer học được + đúng 1 vòng WMMSE khởi tạo từ nó, giữ bản có rate ước lượng cao hơn
+WARM1_EXECUTION = ("physics_warm1", "mps_own_warm1")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
@@ -194,7 +197,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 else 238000 + args.train_seed * 1000
             )
             cfg["reproducibility"]["proposer"] = {
-                "mlp_physics": "mlp", "vqc_physics": "vqc", "mps_physics": "mps", "mps_own_physics": "mps", "mps_own_wmmse": "mps"
+                "mlp_physics": "mlp", "vqc_physics": "vqc", "mps_physics": "mps", **dict.fromkeys(MPS_OWN_METHODS, "mps")
             }.get(method, "fourier")
         if method == "vqc_physics":
             cfg["reproducibility"].update(
@@ -215,7 +218,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 fourier_context_checkpoint=(args.fourier_proposer or Path("fourier.pt")).name,
                 physics_critic_checkpoint=args.rankers.name,
             )
-        if method == "physics_warm1":
+        if method in WARM1_EXECUTION:
             cfg["reproducibility"]["warm_wmmse_iters"] = 1
         elif method in WMMSE_EXECUTION:
             cfg["reproducibility"]["execution_beamformer"] = "wmmse"
@@ -242,7 +245,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         beam, accepted = warm_beamformer_once(env, est)
         return beam
 
-    if method == "physics_warm1":
+    if method in WARM1_EXECUTION:
         columns += ("warm_accept_frac",)
     for batch in range(-int(timing), args.episodes // args.batch):
         seed = args.seed_base + batch
@@ -274,7 +277,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 obs, _, _, _, info = env.step_controls(**action)
             elif method in WMMSE_EXECUTION:
                 obs, _, _, _, info = env.step_controls(T_raw=action, bf_mode="wmmse")
-            elif method == "physics_warm1":
+            elif method in WARM1_EXECUTION:
                 obs, _, _, _, info = env.step_controls(T_raw=action, beamformer=beamformer)
             else:
                 obs, _, _, _, info = env.step_controls(T_raw=action)
@@ -285,7 +288,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             totals[slot] += sum_rates_across_episodes(info)
             measured = (info["R_sum_covert"], info["viol"].double(), info["chi"], info["eta_mov"],
                         changed.double(), info["R_sum"])
-            if method == "physics_warm1":
+            if method in WARM1_EXECUTION:
                 measured += (accepted.double(),)
             metrics += torch.stack(measured, dim=1)
         if batch < 0:
@@ -360,7 +363,7 @@ def run_group(args):
             # mps_physics: MPS chỉ thay bộ chấm mask, critic giữ ngữ cảnh Fourier như phép đối chứng VQC
             proposers["mps_physics"] = VQCFourierContextProposer(mps, reference)
             # mps_own_physics: critic riêng học trên ngữ cảnh <X>, <Z> của chính MPS
-            proposers["mps_own_physics"] = proposers["mps_own_wmmse"] = mps
+            proposers.update(dict.fromkeys(MPS_OWN_METHODS, mps))
     if args.nominal:
         args.mu = (None,)
     summaries, episodes, by_slot = [], [], []
@@ -390,6 +393,7 @@ def run_group(args):
                      ("mps_own_physics", "mps_physics"),
                      ("mps_own_wmmse", "pga_wmmse"), ("mps_own_wmmse", "mps_own_physics"),
                      ("physics_wmmse", "pga_wmmse"),
+                     ("mps_own_warm1", "pga_wmmse"), ("mps_own_warm1", "mps_own_physics"),
                      *((name, "pga_wmmse") for name in PGA_DIAG_METHODS))
         pairs = [paired_row(histories, method, mu, ref, mu) for mu in dict.fromkeys(args.mu)
                  for method, ref in contrasts if (method, mu) in histories and (ref, mu) in histories]
@@ -533,7 +537,7 @@ def main():
             run.error("mps_physics and mps_own_physics require --mps-proposer")
         if set(MPS_OWN_METHODS).intersection(args.methods) and args.mps_rankers is None:
             run.error("mps_own_physics requires --mps-rankers")
-        if (set(ZERO_AOD_VARIANTS) - set(WMMSE_EXECUTION)).intersection(args.methods) and (
+        if (set(ZERO_AOD_VARIANTS) - set(WMMSE_EXECUTION) - set(WARM1_EXECUTION)).intersection(args.methods) and (
                 args.nominal or set(args.mu) != {0.}):
             run.error("The component swaps and warm beam pilot require --mu 0")
     args.func(args)
