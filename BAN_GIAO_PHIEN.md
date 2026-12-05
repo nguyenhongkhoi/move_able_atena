@@ -1,8 +1,145 @@
-# Bàn giao phiên — dự án `move_able_atena` (cập nhật 2026-12-01 ~21:45, phiên MONET; mục 1–9 = bài hội nghị cũ)
+# Bàn giao phiên — `move_able_atena`
 
-> **Phiên tới: đọc mục 0 (bài MONET) trước.** Mục 1–9 là bài hội nghị (đã xong phần code, chỉ để tham chiếu).
-> Đọc theo thứ tự: `CLAUDE.md` (rule) → **file này** → `idea_structure_RL_model/DEVIATIONS.md` (Q1–Q2 cho MONET;
-> P1–P18 bài hội nghị) → `GHI_CHU_KET_QUA.txt` (số liệu bài hội nghị).
+## MONET hiện hành — 06/12/2026 (00:45 giờ VN)
+
+Đọc mục này trước. Mục "05/12/2026" bên dưới là trạng thái trước khi đổi Proposed sang MPS, chỉ để tra lịch sử: các số Fourier + physics ở đó **không còn là số của bài**.
+
+### Proposed đã chốt: QiRL = MPS Born machine + critic riêng + robust WMMSE
+
+- Method trong code: `mps_own_wmmse`, nhánh `exp/monet-pga-multistart`, commit `f155630` (`code/Rl_code/evaluate_virtual_aod.py`).
+- Mỗi slot: một gradient của rate ước lượng → 2^N mẫu di chuyển (anten n dịch nếu m_n = 1) → **MPS Born machine** (mã hóa góc θ = π·tanh(Ax+c), đặc trưng [sin θ, cos θ]; chuỗi lõi D = 4 điều kiện theo đầu vào qua một lớp SiLU 64; p = ψ²/Z tính chính xác) lấy top-4 → tập ứng viên (top-4, ứng viên ranker nền a₀, giữ nguyên, bước ×0,6/×1,4, lệch ngang ±0,4) → **critic lợi thế** MLP [64,64] SiLU, học từ rollout ghép cặp H = 3, loss smooth-L1; nhận nếu lợi thế dự đoán > 0,10 và rate tức thời không kém a₀ quá 0,08 → **WMMSE kỳ vọng-MSE 8 vòng** (ma trận phạt Γ₀ ba thành phần, μ_w chuẩn hóa lại mỗi vòng, μ_mult = 100) → co **χ** robust.
+- Số tham số ở N = 6: MPS 19 512, critic 9 729.
+- Khác PGA–WMMSE **chỉ ở khâu chọn vị trí** (cùng WMMSE và χ). Đóng góp viết trong bài: thay PGA, rate cao hơn và thời gian thấp hơn.
+- Bài toán (P1) trong bản thảo đã đổi sang **tổng sum rate qua N_s slot**; số báo cáo = tổng / N_s (rate theo slot), ghi rõ trong bài.
+
+### Kết quả 5 seed đã xác minh [CSV] `results_monet_watchers/monet_proposed_5seed_20261205212436/csv/`
+
+Cấu hình mặc định N = 6, K = 3, P_max = 30 dBm, P_J = 20 dBm, μ = 0,05; 100 episode × 150 slot mỗi seed. Rate bit/s/Hz, trung bình ± độ lệch chuẩn qua 5 seed.
+
+| Phương pháp | Rate | Vi phạm |
+|---|---:|---:|
+| Proposed (QiRL) | 7,878 ± 0,122 | 0% |
+| PGA–WMMSE | 7,464 ± 0,187 | 0% |
+| FPA–WMMSE | 6,976 ± 0,165 | 0% |
+| BSUM–PDA (Mao) | 1,668 ± 0,179 | 87,1% |
+| PPO (Hung) | 0,035 ± 0,013 | 95,5% |
+| TD3 (Hung) | 0,002 ± 0,004 | 99,8% |
+
+- Proposed − PGA = +0,414 (+5,5%), CI 95% [0,293; 0,534], p = 0,0007, thắng 5/5 seed, 344/500 episode.
+- t-test ghép cặp 5 seed (`pvals.py` trên `*_by_seed.csv`): theo N = 4…8 hơn +4,9/+5,9/+5,5/+5,6/+3,2%, p ≤ 0,006; theo P_J = −10…30 dBm hơn +6,8/+7,0/+6,7/+5,5/+6,4%, p ≤ 0,002; theo μ = 0,05…0,25 hơn +5,5/+11,2/+10,6/+10,1/+9,2%, p ≤ 0,005. **Ở μ = 0 PGA hơn 6,1%** (p < 0,001).
+- χ trung bình ở μ = 0,05: Proposed 0,677, PGA 0,665.
+- Baseline μ = 0,25 (5 seed): FPA 0,2069, Mao 0,2042, PPO 0,0357, TD3 0,0024.
+- **Thời gian ra quyết định** (busan, Ryzen 9 7950X, 1 luồng, batch 1, seed 0, 10 episode), ms/slot trung bình [CSV `timing/summary_N{4,5,6}.csv` + `timing_N678_20261206/timing_N{6,7,8}/summary.csv` trên busan, thư mục `monet_mps_antennas_20261205175844`]:
+
+| N | PGA–WMMSE | Proposed | Giảm | Nhanh hơn |
+|---|---:|---:|---:|---:|
+| 4 | 38,55 | 23,70 | 38,5% | 1,63× |
+| 5 | 38,72 | 24,12 | 37,7% | 1,61× |
+| 6 | 38,46 | 25,79 | 32,9% | 1,49× |
+| 7 | 38,33 | 26,05 | 32,0% | 1,47× |
+| 8 | 38,77 | 28,02 | 27,7% | 1,38× |
+
+  N = 6 đo lại ngày 06/12 (25,72 / 38,36 ms) khớp lần đo trước nên ghép được. Bài bỏ cột P95 theo yêu cầu.
+- **Học lại theo từng P_AP không cứu được** (seed 0): Proposed/PGA = 0,84…0,996 ở −5…25 dBm, 1,07 ở 30 dBm. Lý do: vùng covert không ràng buộc (χ ≈ 1) PGA tinh chỉnh liên tục tốt hơn. Người dùng **bỏ hình/bảng theo P_AP** khỏi bài.
+
+### Hình (MATLAB R2023a, chạy trên máy 3060 tại `D:\workspaceq\monet_plots_matlab\`)
+
+- Thư mục kết quả ở trên có các bản: `fig_matlab(_nozoom)` (màu theo ảnh mẫu, không marker), `fig_matlab_marker(_nozoom)`, `fig_matlab_deep(_nozoom)`, `fig_matlab_deep_marker(_nozoom)`, cột `fig_matlab_bar` và `fig_matlab_bar_noerr` (chỉ cấu hình mặc định 30 dBm). Script: `plot_monet.m`, `plot_monet_episode.m`, `plot_monet_bar.m`, `monet_theme.m`.
+- Legend đặt ngoài khung, nhãn ngắn: Proposed, PGA-WMMSE, FPA-WMMSE, BSUM-PDA, PPO, TD3 (không ghi Hung/Mao). Người dùng không muốn ghi đè ảnh cũ khi thử kiểu mới.
+- Hình dùng trong bài: rate theo N, rate theo P_J (ghép (a)/(b)), cột ở mặc định; AoD đưa vào bảng; thêm bảng thời gian. Hình theo episode chỉ để tham khảo.
+
+### Bản thảo (chỉ ở máy code, `paper_monet_draft/` bị loại khỏi git)
+
+- **Bản hiện hành: `paper_monet_draft/main_monet_qirl_v3.tex`** (LNCS, mục tiêu ≤ 12 trang; v2 dài 17 trang vẫn giữ). Viết theo kiểu bài QIMARL: bảng so sánh công trình liên quan, 3 đóng góp có số, % hơn + CI + p-value + số seed thắng, phân tích χ, bảng thời gian có cột giảm % và nhanh hơn. **Không trích dẫn bài QIMARL** (chưa công bố).
+- **Hình khung QiRL: `paper_monet_draft/fig_qirl_framework.tex`** (TikZ standalone; biên dịch riêng ra `fig_qirl_framework.pdf` đặt cạnh bài). Đã bỏ 2 ô offline theo yêu cầu.
+- Người dùng biên dịch trên Overleaf; máy code chỉ kiểm tĩnh bằng `texcheck.py` (scratchpad của phiên, có thể đã bị xóa).
+- Ghi chú nguồn số dạng `% [GHI CHU]` ngay dưới từng bảng/hình trong file .tex.
+- Còn phải kiểm: các ô ✓ của bảng so sánh (cheng24fda, hu24tmc, weng24, hung25); câu "khoảng 1/3 do χ" là xấp xỉ, có thể bỏ; hai hình (a)/(b) khổ 5,4 × 4,8 in, đặt nửa cột chữ sẽ nhỏ, nên xuất lại khổ nửa cột.
+
+### Nơi chạy và việc còn mở
+
+- Run 5 seed nằm dưới `D:\workspaceq\monet_mps_sweeps_20261205194204` trên busan, 3060 và 4060 Ti; mô hình MPS seed 0 theo N ở `D:\workspaceq\monet_mps_antennas_20261205175844` (busan). Mọi lượt đã `EXIT=0`, không có tiến trình nào của mình đang chạy.
+- Kết quả `results_monet_watchers/monet_proposed_5seed_20261205212436/` **chưa đẩy lên nhánh `results`** (chờ người dùng đồng ý).
+- Đề xuất chưa duyệt: thử MPS + tinh chỉnh PGA; xuất lại hình nửa cột.
+
+---
+
+## MONET — trạng thái 05/12/2026 (lịch sử, trước khi đổi Proposed sang MPS)
+
+Mục này đã được thay bằng mục 06/12 ở trên. Phần lịch sử bên dưới ghi lại các phiên đến 01/12/2026, gồm cấu hình jam pilot, các run cũ và kiến trúc Hybrid-PPO thời điểm đó. Khi cần đối chiếu phép thử, tra thêm `idea_structure_RL_model/DANH_MUC_THU_NGHIEM_MONET.md` trong worktree `D:\data_system\move_able_atena_proposed_tune`.
+
+### Mô hình và cách báo đã chốt
+
+- **MONET full-duplex** dùng warden đứng yên, một anten phát–thu với khử tự nhiễu lý tưởng. Warden jam cả pilot lẫn mọi slot dữ liệu. Jam pilot ảnh hưởng CSI, còn nhiễu warden đến từng user đi vào mẫu số SINR.
+- Cấu hình chính là **K = 3 user, N = 6 anten, virtual AoD μ = 0,05, P_max = 30 dBm và P_J = 20 dBm**. Kênh AP đến mỗi user có 4 path, AP đến warden có 1 path. Với nhiễu đều theo hai tọa độ hướng ảo, bán kính Euclid AP dùng là √2 μ. Mốc μ = 0 dùng cho bảng AoD và chẩn đoán kênh có hướng ảo chính xác. Sweep công suất chính dùng **μ = 0,05**. Sai số gain vẫn tồn tại ở μ = 0.
+- Chỉ số chính là **covert sum-rate theo slot**. Cộng rate của ba user, nhân phần thời gian còn lại sau di chuyển `eta_mov`, gán 0 cho slot vi phạm covert rồi lấy trung bình theo slot và episode. Báo riêng tỷ lệ slot vi phạm. Khi gộp nhiều seed, ghi rõ trung bình và độ lệch chuẩn giữa seed. CI ghép cặp 100 hoặc 200 episode của một seed mô tả biến thiên theo kênh trong seed đó.
+- **Proposed** hiện là **Quantum-Inspired RL Framework**, tức bản code `physics` hoặc **Fourier + physics**. Một gradient theo tọa độ tạo hướng dịch anten. Bộ Fourier mã hóa quan sát và hướng dịch thành [θ, sin θ, cos θ], cho điểm các mask và lấy top 4. Ranker nền thêm một ứng viên. Critic hồi quy lợi thế từ rollout ghép cặp tối đa 3 slot và tham gia chấm ứng viên lúc suy luận. Sau khi chọn bố trí anten bằng critic và kiểm tra vật lý, AP dùng một nghiệm MMSE cộng hiệu chỉnh học được, rồi áp phép co robust χ. Các trọng số giữ cố định khi đánh giá. Phần học chuyển động là cải thiện chính sách từ rollout.
+- Baseline chính gồm PGA–WMMSE, FPA–WMMSE, Mao MA-PDA, Hung-PPO và Hung-TD3. MLP + physics là ablation. Legend ba hình chính dùng tên Quantum-Inspired RL Framework (Proposed) và đã bỏ đường MLP theo yêu cầu. PPO-MLP cũ và các bản Hybrid/QPPO nằm trong lịch sử thí nghiệm.
+
+### Code, checkpoint và bản thảo
+
+| Phần | Nơi tra |
+|---|---|
+| Bản ổn định và dữ liệu AoD đã lưu | `main` tại `a739f27`, nhánh bảo quản `archive/monet-fourier-physics-five-seed` tại `d1f4e7b` |
+| Code sweep cho bản thảo | `exp/monet-paper-sweeps`, `de2903e` |
+| Code đối chứng VQC 6 qubit | `exp/monet-vqc-mask-physics`, `1358cc3` |
+| Code train lại theo từng mức công suất/AoD | `exp/monet-matched-power-training`, `530d81a` |
+| Checkpoint nền của bản Fourier gốc | Nhánh `results`, cây `monet/fourier_cache_exact_2026-12-04/`, commit lưu `7ba475742f42a51aa609ccabcc839b096db2e4e8`. Có `fourier.pt`, `w256.pt`, `finetuned_leakage_projected.pt` và config kèm theo. |
+| Critic Fourier + physics gốc, seed 0 | File `monet_fourier_physics_features_20261204152948/repo/full/rankers.pt` nằm dưới thư mục công việc của máy đã chạy. Dùng cùng bộ checkpoint nền ở trên. |
+| Bản thảo hiện hành | `paper_monet_draft/monet_qirl_revised.tex` và sườn `paper_monet_draft/monet_outline.tex`. Mô hình AP, user, warden và Proposed Solution đã viết theo bố cục QIMARL. Mục ablation VQC đã điền. Đã kiểm cấu trúc TeX, tham chiếu và số bảng với CSV. PDF bản thảo sửa lại chưa được biên dịch. Bản thảo ở máy code. |
+| Giải thích kiến trúc | `D:\data_system\move_able_atena_proposed_tune\docs\monet_proposed\giai_thich_mang_proposed.md` và sơ đồ cùng thư mục |
+
+### Kết quả đã xác minh
+
+**Bảng AoD, 5 seed [CSV] `monet_aod_five_seeds_20261204204519`.** Nguồn `monet/monet_aod_five_seeds_20261204204519/report/mean_std.csv` và `by_seed.csv`. Cấu hình N = 6, P_max = 30 dBm, P_J = 20 dBm, 100 episode × 150 slot mỗi seed và mỗi điểm.
+
+| Virtual AoD | Proposed | PGA–WMMSE | Chênh Proposed − PGA |
+|---:|---:|---:|---:|
+| 0 | 13,0411 | 14,0762 | −1,0351 |
+| 0,05 | 7,5615 | 7,4644 | +0,0971 |
+| 0,10 | 2,5722 | 2,4067 | +0,1655 |
+| 0,15 | 0,9659 | 0,9101 | +0,0558 |
+| 0,20 | 0,4233 | 0,4029 | +0,0204 |
+
+Các giá trị rate đều tính bằng bit/s/Hz. Ở cấu hình chuẩn, CI 95% Student t trên năm hiệu số theo seed là [−0,0465; +0,2407]. Câu phù hợp trong bài là Proposed **nhỉnh hơn về trung bình** tại cấu hình này.
+
+**Ba sweep cho bản thảo [CSV/LOG] `monet_paper_sweeps_20261205032315`.** Đã có 560/560 điểm mới, cộng 35 điểm dùng lại tại cấu hình chuẩn. Nguồn dưới `results_monet_watchers/monet_paper_sweeps_20261205032315/report/` gồm `by_seed.csv`, `rate_vs_antennas.csv`, `rate_vs_ap_power.csv` và `rate_vs_jammer_power.csv`. Hình đang dùng có hậu tố `_no_mlp.png` hoặc `_no_mlp.pdf`. Ba sweep đều ở μ = 0,05.
+
+- **Số anten.** Các mốc N = 3, 4, 5, 7, 8 đã train beamformer và ranker nền riêng theo N, rồi train đầu Fourier và critic theo từng seed. N = 6 dùng bộ tham chiếu đã có. Proposed chỉ cao hơn PGA–WMMSE về trung bình tại N = 6 trong sweep này. Ở N = 7 và N = 8 còn hụt lần lượt 0,1674 và 0,1626 bit/s/Hz.
+- **Công suất AP, checkpoint cũ.** Các mốc từ −5 đến 30 dBm, bước 5 dB. Proposed chỉ có trung bình cao hơn PGA–WMMSE ở 30 dBm. Critic của bản cũ học từ các rollout ở 30 dBm, nên đây là phép đánh giá checkpoint khi thay công suất. Run học lại bên dưới là thí nghiệm riêng.
+- **Công suất jammer.** Giữ N = 6, AP 30 dBm, quét P_J lần lượt −10, 0, 10, 20 và 30 dBm. Proposed có trung bình cao hơn PGA–WMMSE ở cả năm mốc, chênh +0,0971 đến +0,5197 bit/s/Hz. Proposed, MLP + physics, PGA–WMMSE và FPA–WMMSE ghi nhận 0% vi phạm trong cả ba sweep.
+
+**VQC chỉ thay bộ chấm mask [CSV/LOG] `monet_vqc_mask_physics_20261205135719`.** Run seed 0 đã xong, smoke pass, Busan PID 19528, `EXIT=0`. VQC 6 qubit mô phỏng statevector, chung critic và đầu vào Fourier 72 chiều của critic, chung beamformer và bộ kiểm tra vật lý. Trên 200 episode validation ghép cặp tại mỗi mốc, VQC − Fourier là −0,1325 tại AoD 0 (CI 95% [−0,2137; −0,0538]) và −0,1411 tại AoD 0,05 (CI [−0,2357; −0,0515]). Cả hai 0% vi phạm. CPU batch 1 ở AoD 0,05 là **16,98 ms/slot VQC** và **16,36 ms/slot Fourier**. Giữ Fourier làm Proposed. Nguồn `results_monet_watchers/monet_vqc_mask_physics_20261205135719/` gồm `validation_summary.csv`, `validation_paired.csv`, `timing_summary.csv` và `status.md`.
+
+**Học lại theo từng công suất [CSV/LOG] `monet_matched_power_20261205142809`.** Đủ 16/16 điểm, gồm tám mức công suất × AoD 0,05 và 0. Fine-tune beamformer từ checkpoint cũ, train lại ranker, Fourier và critic cho từng điều kiện. So cùng PGA–WMMSE sau khi chọn epoch trên 40 episode validation seed base 510000. Mỗi điểm test dùng 100 episode ghép cặp seed base **600000**, seed huấn luyện **0**. Cả hai phương pháp có 0% vi phạm ở toàn bộ 16 điểm. Nguồn `results_monet_watchers/monet_matched_power_20261205142809/comparison.csv` và `status.md`, CSV từng episode nằm dưới thư mục từng điểm.
+
+| AP dBm, AoD 0,05 | Proposed học lại | PGA–WMMSE | Chênh | CI 95% ghép cặp |
+|---:|---:|---:|---:|---:|
+| −5 | 0,1442 | 0,1821 | −0,0379 | [−0,0450; −0,0311] |
+| 0 | 0,3956 | 0,4735 | −0,0779 | [−0,0906; −0,0655] |
+| 5 | 0,9424 | 1,0673 | −0,1248 | [−0,1551; −0,0938] |
+| 10 | 1,8782 | 2,1414 | −0,2632 | [−0,3285; −0,1954] |
+| 15 | 3,3634 | 3,8297 | −0,4663 | [−0,5556; −0,3748] |
+| 20 | 5,3296 | 5,8284 | −0,4988 | [−0,6210; −0,3737] |
+| 25 | 7,1481 | 7,5284 | −0,3803 | [−0,5431; −0,2059] |
+| 30 | 7,9017 | 7,9877 | −0,0861 | [−0,2739; +0,1087] |
+
+Ở AoD chẩn đoán bằng 0, Proposed có trung bình thấp hơn ở cả tám mức. Tại 30 dBm, Proposed 12,6510 và PGA–WMMSE 14,3627 bit/s/Hz. Đối chiếu mô tả với checkpoint cũ ở seed huấn luyện 0 cho thấy khoảng cách tới PGA thu hẹp tại −5, 0, 5 và 10 dBm, nhiều nhất 0,0481 bit/s/Hz tại 5 dBm. Đợt cũ dùng seed base **200000** và đợt học lại dùng **600000**, vì vậy chưa đo riêng được lợi ích do học lại trên cùng kênh test.
+
+### Trạng thái job và việc còn mở
+
+- Các batch liên quan ở trên đã đủ CSV. Matched-power kết thúc tại **15:31:29 giờ VN** khi 5060 Ti (PID 43292) hoàn tất. Hai launcher còn lại là Busan PID 16116 và 4060 Ti PID 35884, đều `EXIT=0`. Batch paper sweep có launcher cũ báo lỗi đã được retry, đã xác minh đủ lưới 560/560. Các PID ghi ở đây là lịch sử chạy, trạng thái GPU hiện tại cần kiểm tra mới.
+- **Phép đối chứng còn thiếu cho câu hỏi “học lại vớt được bao nhiêu”** là dùng checkpoint gốc train ở 30 dBm, seed 0, chạy suy luận tại tám mức AP với μ = 0,05, N = 6, K = 3 và jammer 20 dBm. Dùng đúng **seed base 600000, batch 20, 100 episode, 150 slot và cùng thứ tự instance** như lưới học lại. Ghép `episodes.csv` theo `(power, seed, instance)` để lấy Proposed học lại − Proposed cũ cùng CI. PGA–WMMSE đã có trên chính bộ kênh này.
+- Đổi chéo vị trí/beam ở AoD 0 đã có [CSV] `results_monet_watchers/monet_fourier_zero_aod_20261205011640/validation/paired.csv`. Giữ beam học và dùng vị trí PGA tăng +0,6072 bit/s/Hz, giữ bộ chọn và warm WMMSE một vòng tăng +0,2655. Audit trên cùng trạng thái của Proposed tại AoD 0, so bước được chọn với ứng viên tốt nhất và đích PGA, vẫn là phép chẩn đoán tách khâu đề xuất khỏi khâu chọn.
+- Phase 3 ở AoD 0 đã thử beam-only và hiệu chỉnh phần dư vị trí với hai giới hạn bước 10% và 20%. Cả ba chọn epoch 0 trên validation, cùng đạt 13,1968 bit/s/Hz và 0% vi phạm [CSV] `results_monet_watchers/monet_fourier_phase3_20261205021344/validation/summary.csv`. Hướng này đã tạm dừng.
+- Sweep số path là lựa chọn còn mở. Người dùng muốn đợi kết quả công suất trước khi chốt. Nếu được duyệt, giữ N = 6, K = 3, L_0 = 1, μ = 0,05 và thay số path AP → user. Bảng số anten đã có để đưa vào phụ lục khi cần.
+- Khi được yêu cầu chạy thêm, đọc thông tin SSH từ tệp cấu hình riêng đã được Git bỏ qua theo `AGENTS.md`. Dùng checkout thử nghiệm riêng và watcher nền, kiểm `nvidia-smi` trước, giữ giới hạn CPU Busan **16 luồng**. Netlab cần xác nhận riêng của người dùng. Giữ bản thảo, thông tin đăng nhập và khóa trong phạm vi cục bộ.
+
+---
+
+## Lịch sử đến 01/12/2026
+
+> Các mục sau ghi lại trạng thái và phương án ở thời điểm 01/12/2026. Cấu hình, PID và ưu tiên hiện hành nằm ở đầu file.
 
 ---
 
