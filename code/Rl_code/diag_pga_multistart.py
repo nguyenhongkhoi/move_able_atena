@@ -22,7 +22,7 @@ import math
 
 import torch
 
-from envs.gradient import est_rate_and_grad
+from envs.gradient import est_rate_and_grad, pga_target
 from envs.positions import clip_displacement, pairwise_violations, project_box
 
 
@@ -85,6 +85,38 @@ class PGAMultiStart(_SeededPolicy):
             best_rate = torch.where(better, rate, best_rate)
             switched |= better
         return env.T + env._deadzone(best - env.T), switched
+
+
+class PGABudget:
+    """PGA–WMMSE với ngân sách tính toán giảm (đường Pareto rate–độ trễ, plan A).
+
+    iters/step: số bước và cỡ bước leo dốc vị trí; hold_slots = k thì chỉ chạy PGA ở k slot đầu
+    mỗi block, các slot còn lại giữ vị trí (không tính gradient). Số vòng WMMSE đặt qua
+    `beamforming.wmmse_iters` của môi trường. Môi trường phải bật `skip_obs_features` để quan sát
+    không tự tính đích PGA, nhờ vậy thời gian đo chỉ gồm phần policy thật sự chạy.
+    iters = 10, step = 0.05, hold_slots = None, wmmse_iters = 8 trùng PGA–WMMSE đầy đủ.
+    """
+    needs_obs = False
+    starts = None
+    seed_offset = None
+
+    def __init__(self, iters: int, step: float, hold_slots: int | None) -> None:
+        if iters < 1 or step <= 0 or (hold_slots is not None and hold_slots < 1):
+            raise ValueError("invalid PGA budget")
+        self.iters, self.step, self.hold_slots = iters, step, hold_slots
+
+    def reset_seed(self, episode_seed: int) -> None:
+        pass
+
+    @torch.no_grad()
+    def act(self, env):
+        """Trả về (T_raw hoặc None, moved)."""
+        move = self.hold_slots is None or (env.t % env.T_b) < self.hold_slots
+        moved = torch.full((env.B,), move, dtype=torch.bool, device=env.device)
+        if not move:
+            return None, moved
+        target = pga_target(env, env.T, self.iters, self.step)["T_target"]
+        return env.T + env._deadzone(target - env.T), moved
 
 
 class PGAGlobalPlanner(_SeededPolicy):

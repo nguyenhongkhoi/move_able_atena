@@ -21,7 +21,7 @@ from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
 from networks.vqc_mask_ranker import VQCFourierContextProposer
 from study_fourier_physics_features import make_ranker, rank_action
-from diag_pga_multistart import PGAGlobalPlanner, PGAMultiStart
+from diag_pga_multistart import PGABudget, PGAGlobalPlanner, PGAMultiStart
 from train_mlp_physics import load_mask_proposer
 
 sys.path.insert(0, str(BASELINE_DIR))
@@ -36,7 +36,7 @@ PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
-PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global")
+PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics")
@@ -93,7 +93,12 @@ def make_environment(args, method, mu, device):
     if method not in (*CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
         cfg["env"]["frozen_beamformer_checkpoint"] = str(
             (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
+    if method == "pga_budget" and args.wmmse_iters is not None:
+        cfg["beamforming"]["wmmse_iters"] = args.wmmse_iters
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
+    if method == "pga_budget":
+        # policy tự tính đích PGA khi cần; quan sát không tính lại (thời gian đo đúng phần đã chạy)
+        env.skip_obs_features = True
     return env, cfg
 
 
@@ -149,6 +154,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             cfg["fpa_wmmse"]["selected_a_mu"] = policy.a_mu
     elif method in PGA_METHODS:
         policy = GSFullPolicy(cfg, device)
+    elif method == "pga_budget":
+        policy = PGABudget(args.pga_iters, args.pga_step, args.hold_slots)
     elif method == "pga_global":
         policy = PGAGlobalPlanner(starts=args.global_starts, iters=args.global_iters)
     elif method in PGA_DIAG_METHODS:
@@ -198,7 +205,9 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         if method in PGA_DIAG_METHODS:
             cfg["reproducibility"]["diagnostic"] = dict(
                 policy=type(policy).__name__, starts=policy.starts,
-                global_iters=getattr(policy, "iters", None), seed_offset=policy.seed_offset)
+                iters=getattr(policy, "iters", None), seed_offset=policy.seed_offset,
+                step=getattr(policy, "step", None), hold_slots=getattr(policy, "hold_slots", None),
+                wmmse_iters=env.wmmse_iters)
         save_yaml(cfg, args.out / f"config_{method}_{point}.yaml")
     timing = args.timing
     env.profile_ap = env.timing = timing
@@ -277,9 +286,13 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                    checkpoint_run=checkpoint_run, **means)
     if method == "fpa_wmmse":
         summary["selected_a_mu"] = policy.a_mu
+    if method == "pga_budget":
+        summary.update(pga_iters=policy.iters, pga_step=policy.step, hold_slots=policy.hold_slots or 0,
+                       wmmse_iters=env.wmmse_iters)
     if timing:
         summary["ms_per_slot"] = math.fsum(durations) / len(durations)
         summary["p95_ms"] = torch.tensor(durations).quantile(.95).item()
+        summary["max_ms"] = max(durations)
     print(f"DONE_POINT {method} mu={point} rate={means['mean_covert_sum_rate']:.6f} "
           f"viol={means['viol_rate']:.4%} chi={means['chi_mean']:.6f}", flush=True)
     return summary, rows, slot_rate_rows(totals, len(rows), mu=mu, method=method, train_seed=args.train_seed)
@@ -456,6 +469,10 @@ def main():
     run.add_argument("--local-starts", type=int, default=8, help="Số điểm xuất phát của pga_ms8")
     run.add_argument("--global-starts", type=int, default=32, help="Số bố trí ngẫu nhiên của pga_global")
     run.add_argument("--global-iters", type=int, default=40, help="Số bước leo dốc của pga_global")
+    run.add_argument("--pga-iters", type=int, default=10, help="Số bước leo dốc của pga_budget")
+    run.add_argument("--pga-step", type=float, default=.05, help="Cỡ bước (lambda) của pga_budget")
+    run.add_argument("--hold-slots", type=int, help="pga_budget chỉ chạy PGA ở k slot đầu mỗi block")
+    run.add_argument("--wmmse-iters", type=int, help="Số vòng WMMSE của pga_budget (mặc định theo config)")
     run.add_argument("--timing", action="store_true")
     run.add_argument("--nominal", action="store_true", help="Use native AoD rather than the virtual sweep")
     run.set_defaults(func=run_group)
