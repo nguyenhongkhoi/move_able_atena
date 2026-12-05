@@ -9,6 +9,7 @@ import torch
 
 from networks.mlp_mask_ranker import MLPMaskRanker, load_mlp_proposer
 from networks.vqc_mask_ranker import VQCMaskRanker
+from networks.mps_mask_ranker import MPSMaskRanker
 
 
 def original_mask_data(args):
@@ -55,13 +56,14 @@ def fit_seeded_mask(args):
     args.out.mkdir(parents=True, exist_ok=False)
     data = torch.load(args.dataset, map_location="cpu", weights_only=True)
     inputs, labels = data["inputs"], data["labels"]
-    if args.kind == "vqc" and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 64)):
+    if args.kind in ("vqc", "mps") and (inputs.ndim != 2 or not len(inputs) or labels.shape != (len(inputs), 64)):
         raise ValueError("VQC mask training requires a six-antenna dataset with 64 scores per observation")
     device = torch.device(args.device)
     inputs, labels = inputs.to(device), labels.to(device)
     targets = F.softmax(labels / .25, dim=1)
     torch.manual_seed(args.model_seed)
-    factories = {"fourier": FourierMaskRanker, "mlp": MLPMaskRanker, "vqc": VQCMaskRanker}
+    factories = {"fourier": FourierMaskRanker, "mlp": MLPMaskRanker, "vqc": VQCMaskRanker,
+                 "mps": lambda dim: MPSMaskRanker(dim, bond=args.bond)}
     model = factories[args.kind](inputs.shape[1]).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
     generator = torch.Generator(device=device).manual_seed(args.model_seed)
@@ -77,7 +79,8 @@ def fit_seeded_mask(args):
                          examples=len(inputs), parameters=sum(p.numel() for p in model.parameters())))
     write_csv(args.out / "train.csv", logs)
     torch.save(dict(model=model.state_dict(), input_dim=inputs.shape[1], kind=args.kind,
-                    train_seed=args.model_seed), args.out / f"{args.kind}.pt")
+                    train_seed=args.model_seed, bond=args.bond if args.kind == "mps" else None),
+               args.out / f"{args.kind}.pt")
     print(f"MASK_FIT_DONE {args.kind} seed={args.model_seed}", flush=True)
 
 
@@ -91,6 +94,10 @@ def load_mask_proposer(path, device, kind):
         if saved.get("kind") != "vqc":
             raise ValueError("Expected a VQC mask checkpoint from fit-mask --kind vqc")
         model = VQCMaskRanker(saved["input_dim"])
+    elif kind == "mps":
+        if saved.get("kind") != "mps":
+            raise ValueError("Expected an MPS mask checkpoint from fit-mask --kind mps")
+        model = MPSMaskRanker(saved["input_dim"], bond=saved["bond"])
     else:
         model = FourierMaskRanker(saved["input_dim"], saved.get("antennas", 6))
     model.load_state_dict(saved["model"])
@@ -124,7 +131,8 @@ def main():
     fit = stages.add_parser("fit-mask")
     fit.add_argument("--dataset", required=True, type=Path)
     fit.add_argument("--out", required=True, type=Path)
-    fit.add_argument("--kind", choices=("fourier", "mlp", "vqc"), required=True)
+    fit.add_argument("--kind", choices=("fourier", "mlp", "vqc", "mps"), required=True)
+    fit.add_argument("--bond", type=int, default=4, help="Bond dimension D của bộ đề xuất MPS")
     fit.add_argument("--model-seed", type=int, required=True)
     fit.add_argument("--device", default="cuda:0")
     fit.add_argument("--epochs", type=int, default=20)

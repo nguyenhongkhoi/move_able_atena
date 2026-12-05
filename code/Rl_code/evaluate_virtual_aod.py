@@ -32,14 +32,14 @@ from fpa_wmmse.policy import FPAWMMSEPolicy
 
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
-PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics")
+PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics", "mps_physics")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
 PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
-SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics")
+SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics")
 CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3")
 SOLVER_METHODS = ("mao_ma_pda", "fpa_wmmse")
 ADDED_BASELINES = ("hung_ppo", "hung_td3", *SOLVER_METHODS)
@@ -189,12 +189,19 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 else 238000 + args.train_seed * 1000
             )
             cfg["reproducibility"]["proposer"] = {
-                "mlp_physics": "mlp", "vqc_physics": "vqc"
+                "mlp_physics": "mlp", "vqc_physics": "vqc", "mps_physics": "mps"
             }.get(method, "fourier")
         if method == "vqc_physics":
             cfg["reproducibility"].update(
                 critic_context="fourier",
                 vqc_proposer_checkpoint=args.vqc_proposer.name,
+                fourier_context_checkpoint=(args.fourier_proposer or Path("fourier.pt")).name,
+                physics_critic_checkpoint=args.rankers.name,
+            )
+        if method == "mps_physics":
+            cfg["reproducibility"].update(
+                critic_context="fourier", mps_proposer_checkpoint=str(args.mps_proposer),
+                mps_bond=proposer.mask_ranker.bond,
                 fourier_context_checkpoint=(args.fourier_proposer or Path("fourier.pt")).name,
                 physics_critic_checkpoint=args.rankers.name,
             )
@@ -322,7 +329,7 @@ def run_group(args):
     proposers = {}
     if "mlp_physics" in args.methods:
         proposers["mlp_physics"] = load_mlp_proposer(args.mlp_proposer, device)
-    if "vqc_physics" in args.methods or (
+    if "vqc_physics" in args.methods or "mps_physics" in args.methods or (
         set(FOURIER_PHYSICS_METHODS).intersection(args.methods) and args.fourier_proposer
     ):
         reference_path = args.fourier_proposer or args.checkpoint_dir / "fourier.pt"
@@ -333,6 +340,12 @@ def run_group(args):
             if mask_ranker.circuit.enc.in_features != reference.encoder.in_features:
                 raise ValueError("VQC and Fourier mask checkpoints expect different observation dimensions")
             proposers["vqc_physics"] = VQCFourierContextProposer(mask_ranker, reference)
+        if "mps_physics" in args.methods:
+            # MPS chỉ thay bộ chấm mask; critic giữ ngữ cảnh Fourier như phép đối chứng VQC
+            mps = load_mask_proposer(args.mps_proposer, device, "mps")
+            if mps.encoder.in_features != reference.encoder.in_features:
+                raise ValueError("MPS and Fourier mask checkpoints expect different observation dimensions")
+            proposers["mps_physics"] = VQCFourierContextProposer(mps, reference)
     if args.nominal:
         args.mu = (None,)
     summaries, episodes, by_slot = [], [], []
@@ -346,7 +359,8 @@ def run_group(args):
             write_csv(args.out / "summary.csv", summaries)
             write_csv(args.out / "episodes.csv", episodes)
             write_slot_rate_report(args.out, by_slot)
-    if ("vqc_physics" in args.methods or set(ZERO_AOD_VARIANTS).intersection(args.methods)
+    if ("vqc_physics" in args.methods or "mps_physics" in args.methods
+            or set(ZERO_AOD_VARIANTS).intersection(args.methods)
             or {"physics", "pga_wmmse"}.issubset(args.methods)
             or ("pga_wmmse" in args.methods and set(PGA_DIAG_METHODS).intersection(args.methods))):
         histories = {}
@@ -356,7 +370,7 @@ def run_group(args):
         contrasts = (("pga_wmmse", "physics"), ("physics_wmmse", "physics"), ("pga_frozen", "physics"),
                      ("pga_wmmse", "physics_wmmse"), ("pga_wmmse", "pga_frozen"),
                      ("physics_warm1", "physics"), ("physics_warm1", "pga_wmmse"),
-                     ("vqc_physics", "physics"),
+                     ("vqc_physics", "physics"), ("mps_physics", "physics"), ("mps_physics", "pga_wmmse"),
                      *((name, "pga_wmmse") for name in PGA_DIAG_METHODS))
         pairs = [paired_row(histories, method, mu, ref, mu) for mu in dict.fromkeys(args.mu)
                  for method, ref in contrasts if (method, mu) in histories and (ref, mu) in histories]
@@ -445,6 +459,7 @@ def main():
     run.add_argument("--mlp-proposer", type=Path)
     run.add_argument("--fourier-proposer", type=Path)
     run.add_argument("--vqc-proposer", type=Path)
+    run.add_argument("--mps-proposer", type=Path)
     run.add_argument("--mlp-rankers", type=Path)
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--device", default="cuda:0")
@@ -492,6 +507,8 @@ def main():
             run.error("--rankers is required for the shared physics critic")
         if "vqc_physics" in args.methods and (args.antennas != 6 or args.vqc_proposer is None):
             run.error("vqc_physics requires --antennas 6 and --vqc-proposer")
+        if "mps_physics" in args.methods and (args.antennas != 6 or args.mps_proposer is None):
+            run.error("mps_physics requires --antennas 6 and --mps-proposer")
         if set(ZERO_AOD_VARIANTS).intersection(args.methods) and (args.nominal or set(args.mu) != {0.}):
             run.error("The component swaps and warm beam pilot require --mu 0")
     args.func(args)
