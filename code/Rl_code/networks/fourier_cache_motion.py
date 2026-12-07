@@ -83,7 +83,7 @@ class PositionScoreCache:
 
 
 class FourierCachePolicy:
-    def __init__(self, env, checkpoint_dir: Path, *, proposer=None):
+    def __init__(self, env, checkpoint_dir: Path, *, proposer=None, use_mask_shortlist: bool = True):
         if not 3 <= env.N <= 8 or env.K != 3 or not env.monet or env.frozen_beamformer is None:
             raise ValueError("Fourier cache policy requires MONET, K=3, N in [3,8], and a frozen beamformer")
         rank = torch.load(checkpoint_dir / "w256.pt", map_location="cpu", weights_only=True)
@@ -95,6 +95,7 @@ class FourierCachePolicy:
             proposer = FourierMaskRanker(masks["input_dim"], env.N)
             proposer.load_state_dict(masks["model"])
         self.proposer = proposer.to(env.device)
+        self.use_mask_shortlist = use_mask_shortlist
         for model in (self.ranker, self.proposer):
             model.requires_grad_(False).eval()
         self.map = None
@@ -141,6 +142,8 @@ class FourierCachePolicy:
         existing = self.base_targets(env, gradient)
         deltas = (torch.stack(existing, dim=1) - env.T[:, None]) / env.dmax
         initial = pick(existing, self.ranker(obs, deltas).argmax(dim=1))
+        if not self.use_mask_shortlist:
+            return [initial]
         targets, direction = self.mask_targets(env, gradient)
         inputs = torch.cat((self.ranker.normalizer.normalize(obs), direction.flatten(1).float()), dim=1)
         masks = self.proposer(inputs)[:, 1:].topk(4, dim=1).indices + 1

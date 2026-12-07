@@ -21,7 +21,7 @@ from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
 from networks.mps_matched_mlp import MPSMatchedMLP
 from networks.vqc_mask_ranker import VQCFourierContextProposer
-from study_fourier_physics_features import make_ranker, rank_action
+from study_fourier_physics_features import MIN_GAIN, RATE_GUARD, make_ranker, rank_action
 from diag_pga_multistart import PGABudget, PGAGlobalPlanner, PGAMultiStart
 from train_mlp_physics import load_mask_proposer
 
@@ -150,7 +150,8 @@ def warm_beamformer_once(env, est):
 
 
 @torch.no_grad()
-def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
+def evaluate_point(args, method, mu, device, ranker, *, proposer=None, use_mask_shortlist=True,
+                   use_critic=True, min_gain=MIN_GAIN, rate_guard=RATE_GUARD):
     env, cfg = make_environment(args, method, mu, device)
     power = getattr(args, "power_dBm", 30.)
     point = "nominal" if mu is None else f"{mu:.2f}"
@@ -176,7 +177,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     elif method in PGA_DIAG_METHODS:
         policy = PGAMultiStart(starts=1 if method == "pga_ms1" else args.local_starts)
     else:
-        policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
+        policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer,
+                                    use_mask_shortlist=use_mask_shortlist)
     if method in ("sac_mlp", *CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS, *PGA_DIAG_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
@@ -275,8 +277,9 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
             elif env_step_policy or method in SOLVER_METHODS:
                 action = policy.act(env, obs)
             else:
-                if method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
-                    action, changed = rank_action(env, policy, obs, ranker, "physics")
+                if use_critic and method in (*PHYSICS_METHODS, *FOURIER_BEAM_VARIANTS):
+                    action, changed = rank_action(env, policy, obs, ranker, "physics",
+                                                  min_gain=min_gain, rate_guard=rate_guard)
                 else:
                     action = policy.act(env, obs)["T_raw"]
             elapsed = time.perf_counter() - start if timing else 0.

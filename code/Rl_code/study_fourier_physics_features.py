@@ -97,7 +97,8 @@ def rollout_gains(env, policy, raw):
 def collect(args, device, *, condition, seed_base, episodes, proposer=None):
     env = make_environment(args.checkpoint_dir, condition, args.batch, device,
                            antennas=getattr(args, "antennas", 6), virtual_aod_mu=getattr(args, "virtual_mu", None))
-    policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
+    policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer,
+                                use_mask_shortlist=getattr(args, "use_mask_shortlist", True))
     parts = []
     for batch_index in range(episodes // args.batch):
         seed = seed_base + batch_index
@@ -147,7 +148,8 @@ def fit(args, device, *, proposer=None, names=MODELS):
     if validation_episodes:
         validation_env = make_environment(args.checkpoint_dir, "nominal", args.batch, device,
                                           antennas=args.antennas, virtual_aod_mu=args.virtual_mu)
-        validation_policy = FourierCachePolicy(validation_env, args.checkpoint_dir, proposer=proposer)
+        validation_policy = FourierCachePolicy(validation_env, args.checkpoint_dir, proposer=proposer,
+                                               use_mask_shortlist=getattr(args, "use_mask_shortlist", True))
     for name in names:
         model = copy.deepcopy(initial)
         inputs = data if name == "physics" else context_only(data, getattr(args, "antennas", 6) + 7)
@@ -218,7 +220,7 @@ def audit(models, data, condition):
     return rows
 
 
-def rank_action(env, policy, obs, model, name):
+def rank_action(env, policy, obs, model, name, *, min_gain=MIN_GAIN, rate_guard=RATE_GUARD):
     raw, placed, gradient, incumbent_score, valid = candidate_bank(env, policy, obs)
     inputs = features(env, policy, obs, placed, gradient, physics=name == "physics")
     predicted = model(inputs).squeeze(-1).masked_fill(~valid, -torch.inf)
@@ -227,13 +229,13 @@ def rank_action(env, policy, obs, model, name):
     selected = raw[:, 0]
     found = torch.zeros(env.B, dtype=torch.bool, device=env.device)
     for rank in range(TOP_K):
-        use = (values[:, rank] > MIN_GAIN) & ~found
+        use = (values[:, rank] > min_gain) & ~found
         if not use.any():
             continue
         candidate = raw[batch, indices[:, rank] + 1]
         position, eta, repair = movement(env, candidate)
         score = eta * policy.rate(env, position) - env.rho_rep * repair
-        use &= score >= incumbent_score - RATE_GUARD
+        use &= score >= incumbent_score - rate_guard
         selected = torch.where(use[:, None, None], candidate, selected)
         found |= use
     return selected, found
