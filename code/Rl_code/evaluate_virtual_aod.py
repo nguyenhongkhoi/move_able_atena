@@ -48,11 +48,13 @@ PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics")
-CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3")
-SOLVER_METHODS = ("mao_ma_pda", "fpa_wmmse")
-ADDED_BASELINES = ("hung_ppo", "hung_td3", *SOLVER_METHODS)
+CHI_HUNG = ("hung_ppo_chi", "hung_td3_chi")  # Hung train lai voi rescale chi (Cor. 2.3)
+CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3", *CHI_HUNG)
+SOLVER_METHODS = ("mao_ma_pda", "mao_ma_pda_chi", "fpa_wmmse")
+ADDED_BASELINES = ("hung_ppo", "hung_td3", *CHI_HUNG, *SOLVER_METHODS)
 BASELINE_LABELS = {
     "mao_ma_pda": ("bsum_pda", BSUMPDAPolicy),
+    "mao_ma_pda_chi": ("bsum_pda", BSUMPDAPolicy),
     "fpa_wmmse": ("fpa_wmmse", FPAWMMSEPolicy),
 }
 LABELS = {"fourier": "Fourier", "physics": "Fourier + physics",
@@ -67,25 +69,28 @@ def make_environment(args, method, mu, device):
     cfg["monet"]["P_J_dBm"] = getattr(args, "jam_dBm", 20.)
     if method in CHECKPOINT_METHODS:
         saved = load_config(args.ppo_run / "config.yaml")
-        algo = "ppo_mlpm" if method == "ppo_mlp" else method + "_orig"
+        algo = "ppo_mlpm" if method == "ppo_mlp" else method if method in CHI_HUNG else method + "_orig"
         if saved.get("algo") != algo or saved.get("experiment") != "monet_fd" or saved.get("seed") != args.train_seed:
             raise ValueError(f"Expected full-duplex {algo}, seed {args.train_seed}")
         if any(saved["system"][key] != cfg["system"][key] for key in ("N", "K")):
             raise ValueError("Checkpoint dimensions differ from the reference grid")
         for key in ("algo", "trainer", "env", "network", "ppo", "cmdp", "beamforming"):
             cfg[key] = saved[key]
-        if method == "hung_td3":
+        if method in CHI_HUNG and not saved["env"].get("interface_overrides", {}).get("rescale"):
+            raise ValueError(f"{method} needs a checkpoint trained with chi rescaling")
+        if method.startswith("hung_td3"):
             cfg["td3"] = saved["td3"]
     elif method in SOLVER_METHODS:
         name, _ = BASELINE_LABELS[method]
         saved = load_config(BASELINE_DIR / "configs" / f"{name}.yaml")
-        config_key = "bsum" if method == "mao_ma_pda" else name
+        config_key = "bsum" if method.startswith("mao_ma_pda") else name
         cfg["algo"], cfg["trainer"], cfg["env"] = method, "none", saved["env"]
         cfg[config_key] = saved[config_key]
         cfg["env"].update(obs_grad=False, obs_target=False)
         cfg["env"]["interface_overrides"] = dict(use_margin=False)
-        if method == "mao_ma_pda":
-            cfg["env"]["interface_overrides"]["rescale"] = False
+        if method.startswith("mao_ma_pda"):
+            # Ban goc khong co chi; ban "+ chi" thu nho W sau solver theo Cor. 2.3
+            cfg["env"]["interface_overrides"]["rescale"] = method == "mao_ma_pda_chi"
             # The smoke run checks the protocol and solver with a short iteration budget.
             if args.slots is not None:
                 cfg["bsum"].update(M_max=1, S_max=5, slot_pda_iters=5)
