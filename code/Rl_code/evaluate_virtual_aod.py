@@ -19,6 +19,7 @@ from evaluate import load_policy
 from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import FourierCachePolicy
 from networks.mlp_mask_ranker import load_mlp_proposer
+from networks.mps_matched_mlp import MPSMatchedMLP
 from networks.vqc_mask_ranker import VQCFourierContextProposer
 from study_fourier_physics_features import make_ranker, rank_action
 from diag_pga_multistart import PGABudget, PGAGlobalPlanner, PGAMultiStart
@@ -34,11 +35,11 @@ MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
 METHODS = ("fourier", "physics", "pga_wmmse")
 # mps_physics: MPS chấm mask, critic Fourier dùng chung; mps_own_physics: critic riêng trên ngữ cảnh MPS
 PHYSICS_METHODS = ("physics", "mlp_physics", "vqc_physics", "mps_physics", "mps_own_physics", "mps_own_wmmse",
-                   "mps_own_warm1")
+                   "mps_own_warm1", "mlp_matched_mps_wmmse")
 MPS_OWN_METHODS = ("mps_own_physics", "mps_own_wmmse", "mps_own_warm1")
 MPS_METHODS = ("mps_physics", *MPS_OWN_METHODS)
 # Chẩn đoán: giữ bộ chọn vị trí, thay beamformer học được bằng WMMSE (như PGA) lúc thực thi
-WMMSE_EXECUTION = ("physics_wmmse", "mps_own_wmmse")
+WMMSE_EXECUTION = ("physics_wmmse", "mps_own_wmmse", "mlp_matched_mps_wmmse")
 # Beamformer học được + đúng 1 vòng WMMSE khởi tạo từ nó, giữ bản có rate ước lượng cao hơn
 WARM1_EXECUTION = ("physics_warm1", "mps_own_warm1")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
@@ -65,7 +66,10 @@ def make_environment(args, method, mu, device):
     cfg["system"]["N"] = getattr(args, "antennas", 6)
     cfg["monet"]["virtual_aod_mu"] = mu
     cfg["monet"]["P_J_dBm"] = getattr(args, "jam_dBm", 20.)
-    if method in CHECKPOINT_METHODS:
+    if method == "sac_mlp":
+        cfg["algo"] = "sac_mlp"
+        cfg["env"]["interface_overrides"].update(bf_mode="raw", rescale=True)
+    elif method in CHECKPOINT_METHODS:
         saved = load_config(args.ppo_run / "config.yaml")
         algo = "ppo_mlpm" if method == "ppo_mlp" else method + "_orig"
         if saved.get("algo") != algo or saved.get("experiment") != "monet_fd" or saved.get("seed") != args.train_seed:
@@ -98,7 +102,7 @@ def make_environment(args, method, mu, device):
             "pos_action": "pga_guided", "bf_mode": "learned" if method == "pga_frozen" else "wmmse",
             "use_margin": False,
         })
-    if method not in (*CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
+    if method not in ("sac_mlp", *CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
         cfg["env"]["frozen_beamformer_checkpoint"] = str(
             (args.checkpoint_dir / "finetuned_leakage_projected.pt").resolve(strict=True))
     if method == "pga_budget" and args.wmmse_iters is not None:
@@ -150,8 +154,11 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
     env, cfg = make_environment(args, method, mu, device)
     power = getattr(args, "power_dBm", 30.)
     point = "nominal" if mu is None else f"{mu:.2f}"
-    env_step_policy = method in (*PGA_METHODS, *CHECKPOINT_METHODS)
-    if method in CHECKPOINT_METHODS:
+    env_step_policy = method in ("sac_mlp", *PGA_METHODS, *CHECKPOINT_METHODS)
+    if method == "sac_mlp":
+        from train_monet_sac import load_sac_policy
+        policy = load_sac_policy(args.sac_checkpoint, env, args.train_seed)
+    elif method in CHECKPOINT_METHODS:
         policy = load_policy(cfg, args.ppo_run, args.ppo_checkpoint, device)
     elif method in SOLVER_METHODS:
         _, factory = BASELINE_LABELS[method]
@@ -170,7 +177,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
         policy = PGAMultiStart(starts=1 if method == "pga_ms1" else args.local_starts)
     else:
         policy = FourierCachePolicy(env, args.checkpoint_dir, proposer=proposer)
-    if method in (*CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS, *PGA_DIAG_METHODS):
+    if method in ("sac_mlp", *CHECKPOINT_METHODS, *SOLVER_METHODS, *PHYSICS_METHODS, *ZERO_AOD_VARIANTS, *PGA_DIAG_METHODS):
         # Verify both true and estimated input channels, including the jam realizations.
         reference, _ = make_environment(args, "pga_wmmse", mu, device)
         for scenario in (env, reference):
@@ -197,8 +204,12 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None):
                 else 238000 + args.train_seed * 1000
             )
             cfg["reproducibility"]["proposer"] = {
-                "mlp_physics": "mlp", "vqc_physics": "vqc", "mps_physics": "mps", **dict.fromkeys(MPS_OWN_METHODS, "mps")
+                "mlp_physics": "mlp", "vqc_physics": "vqc", "mps_physics": "mps",
+                "mlp_matched_mps_wmmse": "mlp_matched_mps", **dict.fromkeys(MPS_OWN_METHODS, "mps")
             }.get(method, "fourier")
+            if method == "mlp_matched_mps_wmmse":
+                cfg["reproducibility"].update(physics_critic_checkpoint=str(args.mlp_rankers),
+                                              mlp_checkpoint=str(args.mlp_proposer))
         if method == "vqc_physics":
             cfg["reproducibility"].update(
                 critic_context="fourier",
@@ -332,7 +343,8 @@ def run_group(args):
     if args.check_pairing:
         check_pairing(args, device)
     rankers = {}
-    for methods, path in ((SHARED_PHYSICS_METHODS, args.rankers), (("mlp_physics",), args.mlp_rankers),
+    for methods, path in ((SHARED_PHYSICS_METHODS, args.rankers),
+                          (("mlp_physics", "mlp_matched_mps_wmmse"), args.mlp_rankers),
                           (MPS_OWN_METHODS, args.mps_rankers)):
         requested = set(methods).intersection(args.methods)
         if requested:
@@ -343,6 +355,13 @@ def run_group(args):
     proposers = {}
     if "mlp_physics" in args.methods:
         proposers["mlp_physics"] = load_mlp_proposer(args.mlp_proposer, device)
+    if "mlp_matched_mps_wmmse" in args.methods:
+        saved = torch.load(args.mlp_proposer, map_location="cpu", weights_only=True)
+        if saved["kind"] != "mlp_matched_mps" or saved["antennas"] != args.antennas:
+            raise ValueError("Expected a parameter-matched MLP checkpoint for the evaluated antenna count")
+        model = MPSMatchedMLP(saved["input_dim"], saved["antennas"], saved["bond"])
+        model.load_state_dict(saved["model"])
+        proposers["mlp_matched_mps_wmmse"] = model.to(device).eval().requires_grad_(False)
     if "vqc_physics" in args.methods or set(MPS_METHODS).intersection(args.methods) or (
         set(FOURIER_PHYSICS_METHODS).intersection(args.methods) and args.fourier_proposer
     ):
@@ -392,6 +411,7 @@ def run_group(args):
                      ("mps_own_physics", "physics"), ("mps_own_physics", "pga_wmmse"),
                      ("mps_own_physics", "mps_physics"),
                      ("mps_own_wmmse", "pga_wmmse"), ("mps_own_wmmse", "mps_own_physics"),
+                     ("mlp_matched_mps_wmmse", "mps_own_wmmse"),
                      ("physics_wmmse", "pga_wmmse"),
                      ("mps_own_warm1", "pga_wmmse"), ("mps_own_warm1", "mps_own_physics"),
                      *((name, "pga_wmmse") for name in PGA_DIAG_METHODS))
@@ -490,12 +510,14 @@ def main():
     run.add_argument("--ppo-run", type=Path)
     run.add_argument("--ppo-checkpoint", default="best_model.pt")
     run.add_argument("--methods", nargs="+",
-                     choices=(*METHODS, "mlp_physics", "vqc_physics", "mps_physics", *MPS_OWN_METHODS, "ppo_mlp",
+                     choices=(*METHODS, "mlp_physics", "mlp_matched_mps_wmmse", "vqc_physics", "mps_physics",
+                              *MPS_OWN_METHODS, "ppo_mlp", "sac_mlp",
                               *ADDED_BASELINES,
                               *ZERO_AOD_VARIANTS,
                               *PGA_DIAG_METHODS),
                      default=METHODS)
     run.add_argument("--train-seed", type=int, default=0)
+    run.add_argument("--sac-checkpoint", type=Path)
     run.add_argument("--antennas", type=int, choices=range(3, 9), default=6)
     run.add_argument("--power-dBm", type=float, default=30.)
     run.add_argument("--jam-dBm", type=float, default=20.)
@@ -524,6 +546,10 @@ def main():
     merge.set_defaults(func=merge_groups)
     args = parser.parse_args()
     if args.task == "evaluate":
+        if "sac_mlp" in args.methods and args.sac_checkpoint is None:
+            run.error("sac_mlp requires --sac-checkpoint")
+        if "mlp_matched_mps_wmmse" in args.methods and not (args.mlp_proposer and args.mlp_rankers):
+            run.error("mlp_matched_mps_wmmse requires --mlp-proposer and --mlp-rankers")
         if any(method in CHECKPOINT_METHODS for method in args.methods) and args.ppo_run is None:
             run.error("--ppo-run is required for checkpoint policies")
         if (args.check_pairing or any(method in ("fourier", *PHYSICS_METHODS, *ZERO_AOD_VARIANTS)
