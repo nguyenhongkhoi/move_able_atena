@@ -6,3 +6,19 @@ code_v*/
 # ket qua: nam o nhanh `results`
 results/
 results_*/
+
+# Local research notes, reference papers, and experiment outputs
+/*.md
+/*.txt
+!/requirements.txt
+/*.drawio
+/*.xml
+/*.png
+/docs/
+/idea_structure_RL_model/
+/source_main_idea/
+/monet/
+/code/base_line_code/README.md
+/tools_runner/jobs/
+/paper_monet_draft/
+/.ssh.local.md
