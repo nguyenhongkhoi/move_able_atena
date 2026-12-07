@@ -2,17 +2,6 @@
 
 Tra bảng này trước khi đề xuất, viết code hoặc chạy thí nghiệm. Dùng khóa **chính sách gốc, tập ứng viên, đặc trưng, cách chấm, độ dài rollout, cấu hình và bộ seed đánh giá** để phát hiện phép thử đã có. Nếu chạy lại, ghi câu hỏi cần xác minh và phần khác biệt. Khi có kết quả, cập nhật trạng thái và nguồn ngay ở dòng tương ứng.
 
-## Đối chứng của QiRL–MPS với warden full-duplex
-
-Batch `monet_mlp_sac_20261207010645` đã hoàn tất [LOG]. Cấu hình chung: 3 user, AP 30 dBm, jammer 20 dBm, 100 episode ghép cặp × 150 slot mỗi seed. Rate là covert sum-rate trung bình mỗi slot, đơn vị bit/s/Hz.
-
-| Phép thử | Giao thức | Kết quả [CSV] |
-|---|---|---|
-| MLP thay đầu chấm mask MPS | Giữ cách mã hóa góc sin/cos, ghép tham số, dùng cùng nhãn mask, huấn luyện lại critic H=3. Cả hai dùng robust WMMSE và hệ số co χ. N=4–8, 5 seed mỗi N, virtual AoD 0,05. | Đủ 25/25 lượt, 0% vi phạm. Chênh rate trung bình MLP − MPS ở N=4–8 lần lượt là +0,016, +0,042, +0,037, −0,012 và −0,021. Tại N=6, CI 95% ghép cặp là [−0,016; +0,089]. |
-| SAC–MLP điều khiển trực tiếp | Actor xuất vị trí và beam; môi trường áp ràng buộc hình học, công suất và cùng hệ số co χ. N=6, 5 seed, train tại virtual AoD 0,05. | Đủ 5/5 seed. Rate 0,0340 ± 0,0038 tại 0,05 và 0,1395 ± 0,0072 tại 0; 0% vi phạm ở cả hai mốc. Thời gian 1,89 ms/slot trên CPU một luồng, batch 1, seed 0. |
-
-Code tái lập nằm ở commit `568e6bf`. Nguồn số bản ablation và SAC: `rate_by_seed.csv`, `timing_table.csv` và `timing_sac_N6/summary.csv` của batch. Rate MPS đối chiếu lấy từ `rate_vs_antennas_by_seed.csv` của `monet_proposed_5seed_20261205212436`.
-
 ## Fourier với warden jam liên tục
 
 Các số so sánh ở điều kiện nominal là **covert sum rate hiệu dụng trung bình mỗi slot** (bit/s/Hz), N=6, K=3, mốc 30 dBm, công suất jam 20 dBm, validation seed base 200000. `status.md` và CSV trong `results_monet_watchers/<run_id>/` là nguồn các kết quả dưới đây. Fourier gốc `cache_exact` đạt **11,2452**. Mốc PGA–WMMSE đầy đủ là **12,1003**.
