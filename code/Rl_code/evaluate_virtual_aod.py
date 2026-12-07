@@ -29,6 +29,7 @@ sys.path.insert(0, str(BASELINE_DIR))
 from gs_full.policy import GSFullPolicy
 from bsum_pda.policy import BSUMPDAPolicy
 from fpa_wmmse.policy import FPAWMMSEPolicy
+from greedy_wmmse.policy import GreedyWMMSEPolicy
 
 
 MU_GRID = (0.0, 0.10, 0.20, 0.30, 0.35)
@@ -45,7 +46,8 @@ WARM1_EXECUTION = ("physics_warm1", "mps_own_warm1")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
-PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget")
+PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget", "greedy_wmmse")
+# greedy_wmmse: baseline kiểu QIMARL, tìm vị trí bằng tìm kiếm theo tọa độ, cùng WMMSE + chi với PGA
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics")
@@ -108,7 +110,7 @@ def make_environment(args, method, mu, device):
     if method == "pga_budget" and args.wmmse_iters is not None:
         cfg["beamforming"]["wmmse_iters"] = args.wmmse_iters
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
-    if method == "pga_budget":
+    if method in ("pga_budget", "greedy_wmmse"):
         # policy tự tính đích PGA khi cần; quan sát không tính lại (thời gian đo đúng phần đã chạy)
         env.skip_obs_features = True
     return env, cfg
@@ -172,6 +174,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None, use_mask_
         policy = GSFullPolicy(cfg, device)
     elif method == "pga_budget":
         policy = PGABudget(args.pga_iters, args.pga_step, args.hold_slots)
+    elif method == "greedy_wmmse":
+        policy = GreedyWMMSEPolicy(sweeps=args.greedy_sweeps, step_frac=args.greedy_step)
     elif method == "pga_global":
         policy = PGAGlobalPlanner(starts=args.global_starts, iters=args.global_iters)
     elif method in PGA_DIAG_METHODS:
@@ -320,6 +324,9 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None, use_mask_
                    checkpoint_run=checkpoint_run, **means)
     if method == "fpa_wmmse":
         summary["selected_a_mu"] = policy.a_mu
+    if method == "greedy_wmmse":
+        summary.update(greedy_sweeps=policy.sweeps, greedy_step_frac=policy.step_frac,
+                       greedy_evals_per_slot=policy.evaluations / (n_slots * (args.episodes // args.batch + int(timing))))
     if method == "pga_budget":
         summary.update(pga_iters=policy.iters, pga_step=policy.step, hold_slots=policy.hold_slots or 0,
                        wmmse_iters=env.wmmse_iters)
@@ -539,6 +546,8 @@ def main():
     run.add_argument("--pga-step", type=float, default=.05, help="Cỡ bước (lambda) của pga_budget")
     run.add_argument("--hold-slots", type=int, help="pga_budget chỉ chạy PGA ở k slot đầu mỗi block")
     run.add_argument("--wmmse-iters", type=int, help="Số vòng WMMSE của pga_budget (mặc định theo config)")
+    run.add_argument("--greedy-sweeps", type=int, default=5, help="Số vòng quét của greedy_wmmse")
+    run.add_argument("--greedy-step", type=float, default=.5, help="Cỡ bước đầu của greedy_wmmse (phần Δmax)")
     run.add_argument("--timing", action="store_true")
     run.add_argument("--nominal", action="store_true", help="Use native AoD rather than the virtual sweep")
     run.set_defaults(func=run_group)
