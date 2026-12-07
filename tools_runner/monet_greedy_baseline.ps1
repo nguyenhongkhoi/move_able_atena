@@ -4,10 +4,12 @@ param(
     [Parameter(Mandatory=$true)][string]$Commit,
     [string]$Seeds = '0',
     [string]$Antennas = '4,5,6,7,8',
+    [string]$Method = 'greedy_wmmse',
+    [string]$Branch = 'exp/monet-greedy-baseline',
     [switch]$Timing
 )
-# Greedy-WMMSE baseline (kieu QIMARL) theo so anten, mu = 0.05, 30 dBm, P_J 20 dBm.
-# Moi diem: greedy_wmmse + pga_wmmse tren cung 100 episode (seed base 200000 + 1000 * seed).
+# Greedy baseline (kieu QIMARL): greedy_wmmse (WMMSE + chi) hoac greedy_mmse (chi MMSE robust + chi, khong WMMSE) theo so anten, mu = 0.05, 30 dBm, P_J 20 dBm.
+# Moi diem: $Method + pga_wmmse tren cung 100 episode (seed base 200000 + 1000 * seed).
 # Timing: batch 1, CPU 1 luong, 10 episode, seed 0 (giong bang thoi gian cua bai).
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +32,7 @@ try {
     "START PID=$PID $(Get-Date -Format o)" | Out-File $log -Append -Encoding utf8
     $ErrorActionPreference = 'Continue'
     if (-not (Test-Path -LiteralPath $repo)) {
-        & git clone --depth 1 --single-branch --branch exp/monet-greedy-baseline $RepoUrl $repo 2>&1 |
+        & git clone --depth 1 --single-branch --branch $Branch $RepoUrl $repo 2>&1 |
             Out-File $log -Append -Encoding utf8
         if ($LASTEXITCODE -ne 0) { throw "checkout exit $LASTEXITCODE" }
     }
@@ -39,7 +41,7 @@ try {
     $script = 'code/Rl_code/evaluate_virtual_aod.py'
     $smoke = Join-Path $RunRoot 'smoke'
     if (-not (Test-Path -LiteralPath $smoke)) {
-        & $python -B $script evaluate --methods greedy_wmmse pga_wmmse --antennas 6 --mu 0.05 `
+        & $python -B $script evaluate --methods $Method pga_wmmse --antennas 6 --mu 0.05 `
             --episodes 20 --batch 20 --slots 3 --device cuda:0 --out $smoke 2>&1 | Out-File $log -Append -Encoding utf8
         if ($LASTEXITCODE -ne 0) { throw "smoke exit $LASTEXITCODE" }
         'SMOKE PASS' | Out-File $log -Append -Encoding utf8
@@ -51,7 +53,7 @@ try {
             if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
             "POINT N=$n seed=$seed $(Get-Date -Format o)" | Out-File $log -Append -Encoding utf8
             $base = 200000 + 1000 * [int]$seed
-            & $python -B $script evaluate --methods greedy_wmmse pga_wmmse --antennas $n --mu 0.05 `
+            & $python -B $script evaluate --methods $Method pga_wmmse --antennas $n --mu 0.05 `
                 --seed-base $base --train-seed $seed --episodes 100 --batch 20 --device cuda:0 --out $out 2>&1 |
                 Out-File $log -Append -Encoding utf8
             if ($LASTEXITCODE -ne 0) { throw "point N=$n seed=$seed exit $LASTEXITCODE" }
@@ -63,7 +65,7 @@ try {
             if (Test-Path -LiteralPath (Join-Path $out 'summary.csv')) { continue }
             if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
             "TIMING N=$n $(Get-Date -Format o)" | Out-File $log -Append -Encoding utf8
-            & $python -B $script evaluate --methods greedy_wmmse --antennas $n --mu 0.05 --seed-base 200000 `
+            & $python -B $script evaluate --methods $Method --antennas $n --mu 0.05 --seed-base 200000 `
                 --train-seed 0 --episodes 10 --batch 1 --timing --out $out 2>&1 | Out-File $log -Append -Encoding utf8
             if ($LASTEXITCODE -ne 0) { throw "timing N=$n exit $LASTEXITCODE" }
         }

@@ -46,8 +46,10 @@ WARM1_EXECUTION = ("physics_warm1", "mps_own_warm1")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
-PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget", "greedy_wmmse")
+PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget", "greedy_wmmse", "greedy_mmse")
 # greedy_wmmse: baseline kiểu QIMARL, tìm vị trí bằng tìm kiếm theo tọa độ, cùng WMMSE + chi với PGA
+# greedy_mmse: cùng tìm kiếm greedy nhưng thực thi chỉ bằng MMSE robust (phạt Gamma0) + co chi, không WMMSE
+GREEDY_METHODS = ("greedy_wmmse", "greedy_mmse")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics")
@@ -101,7 +103,7 @@ def make_environment(args, method, mu, device):
                                tune_seed_offset=1_000_000, n_tune_ep=args.tune_episodes)
     elif method in (*PGA_METHODS, *PGA_DIAG_METHODS):
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
-            "pos_action": "pga_guided", "bf_mode": "learned" if method == "pga_frozen" else "wmmse",
+            "pos_action": "pga_guided", "bf_mode": {"pga_frozen": "learned", "greedy_mmse": "mmse"}.get(method, "wmmse"),
             "use_margin": False,
         })
     if method not in ("sac_mlp", *CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
@@ -110,7 +112,7 @@ def make_environment(args, method, mu, device):
     if method == "pga_budget" and args.wmmse_iters is not None:
         cfg["beamforming"]["wmmse_iters"] = args.wmmse_iters
     env = CovertMAEnv(cfg, n_envs=args.batch, device=device, seed=0, sampling_device="cpu")
-    if method in ("pga_budget", "greedy_wmmse"):
+    if method in ("pga_budget", *GREEDY_METHODS):
         # policy tự tính đích PGA khi cần; quan sát không tính lại (thời gian đo đúng phần đã chạy)
         env.skip_obs_features = True
     return env, cfg
@@ -174,7 +176,7 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None, use_mask_
         policy = GSFullPolicy(cfg, device)
     elif method == "pga_budget":
         policy = PGABudget(args.pga_iters, args.pga_step, args.hold_slots)
-    elif method == "greedy_wmmse":
+    elif method in GREEDY_METHODS:
         policy = GreedyWMMSEPolicy(sweeps=args.greedy_sweeps, step_frac=args.greedy_step)
     elif method == "pga_global":
         policy = PGAGlobalPlanner(starts=args.global_starts, iters=args.global_iters)
@@ -324,8 +326,8 @@ def evaluate_point(args, method, mu, device, ranker, *, proposer=None, use_mask_
                    checkpoint_run=checkpoint_run, **means)
     if method == "fpa_wmmse":
         summary["selected_a_mu"] = policy.a_mu
-    if method == "greedy_wmmse":
-        summary.update(greedy_sweeps=policy.sweeps, greedy_step_frac=policy.step_frac,
+    if method in GREEDY_METHODS:
+        summary.update(execution_bf=env.itf["bf_mode"], greedy_sweeps=policy.sweeps, greedy_step_frac=policy.step_frac,
                        greedy_evals_per_slot=policy.evaluations / (n_slots * (args.episodes // args.batch + int(timing))))
     if method == "pga_budget":
         summary.update(pga_iters=policy.iters, pga_step=policy.step, hold_slots=policy.hold_slots or 0,

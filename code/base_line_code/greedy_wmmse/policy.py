@@ -10,7 +10,8 @@ Phỏng theo baseline greedy của bài QIMARL (mỗi UAV thử dịch 4 hướn
   viên vi phạm khoảng cách tối thiểu d_min. Nhận hướng có R_hat lớn nhất nếu lớn hơn hiện tại.
 - Cỡ bước bắt đầu s = Δmax / 2 (QIMARL dùng nửa bước di chuyển), giảm một nửa sau vòng quét không
   cải thiện; tối đa `sweeps` vòng. Số lần chấm mỗi slot <= 1 + 4 N sweeps.
-- Thực thi: deadzone 0,1 Δmax rồi môi trường chạy WMMSE + chi như PGA–WMMSE.
+- Thực thi: deadzone 0,1 Δmax rồi môi trường chạy WMMSE + chi như PGA–WMMSE (greedy_wmmse),
+  hoặc chỉ MMSE robust (phạt Gamma0) + chi, không WMMSE (greedy_mmse).
 Chỉ khác PGA–WMMSE ở cách tìm đích vị trí (tìm kiếm theo tọa độ thay vì leo dốc gradient).
 """
 from __future__ import annotations
