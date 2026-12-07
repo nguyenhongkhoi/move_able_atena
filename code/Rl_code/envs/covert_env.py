@@ -398,7 +398,7 @@ class CovertMAEnv:
             a += 3 * N                                      # beta_n (N) + residual (2N)
         elif self.itf["pos_action"] != "none":
             a += 2 * N
-        if self.itf["bf_mode"] in ("raw", "mmse_residual"):
+        if self.itf["bf_mode"] in ("raw", "mmse_residual", "wmmse_residual"):
             a += 2 * N * K
         if self.itf["use_mu_action"]:
             a += 1
@@ -508,7 +508,7 @@ class CovertMAEnv:
         a = action.to(device=self.device, dtype=torch.float64).clamp(-1.0, 1.0)
         B, N, K = self.B, self.N, self.K
         out: dict = {"T_raw": None, "W_raw": None, "a_mu": None, "margin_db": None}
-        if self.itf["bf_mode"] == "mmse_residual":
+        if self.itf["bf_mode"] in ("mmse_residual", "wmmse_residual"):
             out["W_res"] = None
         i = 0
         pa = self.itf["pos_action"]
@@ -557,7 +557,7 @@ class CovertMAEnv:
             # [bộ khả thi] W = sqrt(p_max/(N K)) (Re + j Im), sau đó chiếu vào (C1)
             scale = torch.sqrt(self.p_max / (N * K))[:, None, None]
             out["W_raw"] = torch.complex(aw[..., 0], aw[..., 1]) * scale
-        elif self.itf["bf_mode"] == "mmse_residual":
+        elif self.itf["bf_mode"] in ("mmse_residual", "wmmse_residual"):
             aw = a[:, i: i + 2 * N * K].reshape(B, N, K, 2)
             i += 2 * N * K
             # phan du quanh nghiem MMSE robust; action = 0 -> dung W_MMSE (cung thang do voi raw)
@@ -657,6 +657,12 @@ class CovertMAEnv:
         elif mode == "mmse_residual":
             # PPO/TD3 [Hung] khoi tao MMSE: W = W_MMSE robust (phat Gamma0) + phan du hoc duoc
             W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
+            if W_res is not None:
+                W0 = project_power(W0 + W_res.to(torch.complex128), self.p_max)
+        elif mode == "wmmse_residual":
+            # PPO/TD3 [Hung] khoi tao WMMSE: W = W_WMMSE robust (cung so vong nhu PGA) + phan du hoc duoc
+            W0 = wmmse(est["H"], est["Sigma_k"], est["G0"], mu_w, self.p_max,
+                       self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
             if W_res is not None:
                 W0 = project_power(W0 + W_res.to(torch.complex128), self.p_max)
         elif mode == "mrt":

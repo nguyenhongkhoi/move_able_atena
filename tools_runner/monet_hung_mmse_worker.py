@@ -1,7 +1,8 @@
 """Thu xu huong (1 seed / N) cho 3 baseline moi, N = 4..8, P_J = 20 dBm, mu = 0.05, 30 dBm.
 
 - greedy_mrt: tim kiem greedy theo toa do, beam MRT (khong ne warden), chi co chi robust.
-- hung_ppo_mmse / hung_td3_mmse: Hung PPO / TD3 train lai voi beam khoi tao MMSE robust
+- hung_ppo_mmse / hung_td3_mmse (--beam mmse) hoac hung_*_wmmse (--beam wmmse, beam khoi tao WMMSE):
+  Hung PPO / TD3 train lai voi beam khoi tao MMSE robust
   (env.interface_overrides.bf_mode=mmse_residual: W = W_MMSE + phan du tu action) + co chi.
 Seed danh gia = 200000 + 1000 * seed, 100 episode, batch 20 (giong bang 5 seed cua bai).
 Dung lai Worker cua monet_chi_worker (log, train, danh gia, kiem chu ky summary).
@@ -17,8 +18,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import monet_chi_worker as base  # noqa: E402
 
-HUNG_SCRIPT = {"hung_ppo_mmse": Path("code/base_line_code/hung_ppo/run.py"),
-               "hung_td3_mmse": Path("code/base_line_code/hung_td3/train.py")}
+HUNG_SCRIPT = {f"hung_{algo}_{beam}": Path(f"code/base_line_code/hung_{algo}/" + ("run.py" if algo == "ppo" else "train.py"))
+               for algo in ("ppo", "td3") for beam in ("mmse", "wmmse")}
 ANTENNAS = (4, 5, 6, 7, 8)
 
 
@@ -36,7 +37,7 @@ class Worker(base.Worker):
         self.run(f"train_{method}_N{n}_s{seed}", HUNG_SCRIPT[method],
                  "--experiment", "monet_fd", "--seed", seed, "--device", "cuda:0", *extra,
                  "--set", f"algo={method}", "--set", "env.interface_overrides.rescale=true",
-                 "--set", "env.interface_overrides.bf_mode=mmse_residual",
+                 "--set", f"env.interface_overrides.bf_mode={method.rsplit('_', 1)[1]}_residual",
                  "--set", f"system.N={n}", "--set", "system.K=3",
                  "--set", f"runtime.results_root={dest.as_posix()}",
                  "--set", "eval.final_sweeps=[p_max]", "--set", "eval.n_eval_ep_final=2",
@@ -66,7 +67,9 @@ class Worker(base.Worker):
     def launch(self):
         antennas = (4,) if self.args.smoke else ANTENNAS
         # TD3 lau nhat -> xep truoc
-        mine = [(m, n, s) for m in ("hung_td3_mmse", "hung_ppo_mmse", "greedy_mrt")
+        methods = ((f"hung_td3_{self.args.beam}", f"hung_ppo_{self.args.beam}")
+                   + (("greedy_mrt",) if self.args.beam == "mmse" else ()))
+        mine = [(m, n, s) for m in methods
                 for n in antennas for s in self.args.seeds]
         self.status(f"LAUNCH TASKS={len(mine)} SMOKE={self.args.smoke}")
         failures = 0
@@ -87,6 +90,8 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--lanes", required=True, type=int)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
+    parser.add_argument("--beam", choices=("mmse", "wmmse"), default="mmse",
+                        help="beam khoi tao cua Hung PPO/TD3; mmse chay them greedy_mrt")
     parser.add_argument("--smoke", action="store_true", help="N = 4, 2 episode, 4 slot, train --smoke_test")
     args = parser.parse_args()
     args.host = "busan"

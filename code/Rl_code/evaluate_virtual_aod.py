@@ -57,7 +57,9 @@ SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics"
 CHI_HUNG = ("hung_ppo_chi", "hung_td3_chi")  # Hung train lai voi rescale chi (Cor. 2.3)
 # Hung train lai voi beam khoi tao MMSE robust + phan du hoc duoc + co chi (bf_mode mmse_residual)
 MMSE_HUNG = ("hung_ppo_mmse", "hung_td3_mmse")
-TRAINED_HUNG = (*CHI_HUNG, *MMSE_HUNG)
+# nhu tren nhung beam khoi tao WMMSE robust (bf_mode wmmse_residual)
+WMMSE_HUNG = ("hung_ppo_wmmse", "hung_td3_wmmse")
+TRAINED_HUNG = (*CHI_HUNG, *MMSE_HUNG, *WMMSE_HUNG)
 CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3", *TRAINED_HUNG)
 SOLVER_METHODS = ("mao_ma_pda", "mao_ma_pda_chi", "fpa_wmmse")
 ADDED_BASELINES = ("hung_ppo", "hung_td3", *TRAINED_HUNG, *SOLVER_METHODS)
@@ -92,6 +94,8 @@ def make_environment(args, method, mu, device):
             raise ValueError(f"{method} needs a checkpoint trained with chi rescaling")
         if method in MMSE_HUNG and saved["env"].get("interface_overrides", {}).get("bf_mode") != "mmse_residual":
             raise ValueError(f"{method} needs a checkpoint trained with bf_mode=mmse_residual")
+        if method in WMMSE_HUNG and saved["env"].get("interface_overrides", {}).get("bf_mode") != "wmmse_residual":
+            raise ValueError(f"{method} needs a checkpoint trained with bf_mode=wmmse_residual")
         if method.startswith("hung_td3"):
             cfg["td3"] = saved["td3"]
     elif method in SOLVER_METHODS:
