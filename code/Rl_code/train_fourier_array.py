@@ -17,7 +17,7 @@ from evaluate_fourier_cache import CONFIG
 from networks.fourier_cache_motion import CandidateRanker, FourierCachePolicy, FourierMaskRanker, movement, pick
 from networks.mlp_mask_ranker import MLPMaskRanker
 from networks.mps_mask_ranker import MPSMaskRanker
-from networks.mps_matched_mlp import MPSMatchedMLP
+from networks.mps_matched_mlp import MATCHED_MLP_CLASSES
 from networks.neural_beamforming import NeuralBeamformer, load_frozen_beamformer
 from study_fourier_physics_features import fit as fit_selector
 
@@ -161,7 +161,7 @@ def fit(args, device):
         raise ValueError("The source checkpoints were prepared for a different AP power or virtual AoD")
     saved = torch.load(args.labels or args.checkpoint_dir / "labels.pt", map_location=device, weights_only=True)
     inputs, labels = saved["inputs"], saved["labels"]
-    if args.kind in ("mps_physics", "mlp_matched_mps"):
+    if args.kind in ("mps_physics", *MATCHED_MLP_CLASSES):
         fit_mps(args, device, inputs, labels)
         return
     kind = "fourier" if args.kind == "physics" else "mlp"
@@ -192,10 +192,10 @@ def fit_mps(args, device, inputs, labels):
     if labels.shape[1] != 2 ** args.antennas:
         raise ValueError("Mask labels do not match the antenna count")
     torch.manual_seed(args.seed)
-    matched = args.kind == "mlp_matched_mps"
-    kind = "mlp_matched_mps" if matched else "mps"
-    factory = MPSMatchedMLP if matched else MPSMaskRanker
+    kind = "mps" if args.kind == "mps_physics" else args.kind
+    factory = MATCHED_MLP_CLASSES.get(kind, MPSMaskRanker)
     model = factory(inputs.shape[1], args.antennas, bond=args.bond).to(device)
+    parameters = sum(p.numel() for p in model.parameters())
     target = (labels.float() / .25).softmax(dim=1)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
     generator = torch.Generator(device=device).manual_seed(args.seed)
@@ -209,7 +209,8 @@ def fit_mps(args, device, inputs, labels):
             optimizer.step()
         logs.append(dict(epoch=epoch + 1, kind=kind, bond=args.bond, antennas=args.antennas,
                          train_seed=args.seed, loss=loss.item(), examples=len(inputs),
-                         parameters=sum(p.numel() for p in model.parameters())))
+                         parameters=parameters,
+                         mps_reference_parameters=getattr(model, "reference_parameters", parameters)))
     write_csv(args.out / f"{kind}_train.csv", logs)
     torch.save(dict(model=model.state_dict(), input_dim=inputs.shape[1], kind=kind, train_seed=args.seed,
                     bond=args.bond, antennas=args.antennas), args.out / f"{kind}.pt")
@@ -232,7 +233,7 @@ def main():
     parser.add_argument("--antennas", required=True, type=int, choices=range(3, 9))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path)
-    parser.add_argument("--kind", choices=("physics", "mlp_physics", "mps_physics", "mlp_matched_mps"))
+    parser.add_argument("--kind", choices=("physics", "mlp_physics", "mps_physics", *MATCHED_MLP_CLASSES))
     parser.add_argument("--labels", type=Path, help="Optional archived mask-training data")
     parser.add_argument("--native-selector-aod", action="store_true")
     parser.add_argument("--bond", type=int, default=4, help="Bond dimension D of the MPS proposer")

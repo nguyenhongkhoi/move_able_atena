@@ -6,6 +6,7 @@
 |---|---|---|
 | MLP thay đầu chấm mask MPS (D=4) | Cùng bộ mã hóa đầu vào, nhãn mask, top-4, tập ứng viên, giao thức huấn luyện critic (H=3), robust WMMSE 8 vòng và co `chi`. Ghép tham số đầu đề xuất trong 2%. (K=3), (N=4\ldots8), seed 0–4, AoD 0,05, AP 30 dBm, jammer 20 dBm. Đo cả ba phương pháp trên Busan, seed 0, CPU một luồng, batch 1, 10 episode. | Chờ chạy. |
 | SAC–MLP điều khiển trực tiếp | Actor dự đoán độ dịch và beam phức. Cùng môi trường, giới hạn di chuyển, công suất và co `chi`. (N=6, K=3), seed 0–4, train AoD 0,05, đánh giá ghép cặp AoD 0,05 và 0. | Chờ chạy. |
+| `monet_direct_mask_mlp_20261207174453` | MLP thuần nhận trực tiếp quan sát đã chuẩn hóa và hướng gradient. Thay cả mã hóa sin/cos và đầu chấm Born. Ghép tham số với MPS D=4 trên từng N=4–8. Cùng nhãn mask, critic H=3, WMMSE 8 vòng và chi. Seed 0, K=3, AoD 0,05, AP 30 dBm, jammer 20 dBm, 100 episode ghép cặp. Busan đo riêng MLP 10 episode, CPU một luồng, batch 1. | Đã lên kế hoạch và chuẩn bị launcher. |
 
 Tra bảng này trước khi đề xuất, viết code hoặc chạy thí nghiệm. Dùng khóa **chính sách gốc, tập ứng viên, đặc trưng, cách chấm, độ dài rollout, cấu hình và bộ seed đánh giá** để phát hiện phép thử đã có. Nếu chạy lại, ghi câu hỏi cần xác minh và phần khác biệt. Khi có kết quả, cập nhật trạng thái và nguồn ngay ở dòng tương ứng.
 
