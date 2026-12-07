@@ -27,7 +27,7 @@ from typing import Callable
 
 import torch
 
-from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, project_power,
+from .beamforming import (gamma0, mmse_precoder, mu_from_action, mu_reference, project_power, scale_to_power,
                           sinr, wmmse)
 from .channel import ChannelSampler, channels, error_covariance, field_response
 from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
@@ -135,6 +135,8 @@ class CovertMAEnv:
         # phương án E1 (v3): action vị trí dẫn hướng gradient; E2: deadzone di chuyển
         self.pos_residual = float(ecfg.get("pos_residual_scale", 0.25))
         self.move_deadzone = float(ecfg.get("move_deadzone", 0.1))
+        # bf_mode mmse_residual: W = W_MMSE robust + rho * sqrt(p_max/(N K)) * (action) (khoi tao MMSE)
+        self.bf_residual = float(ecfg.get("bf_residual_scale", 0.3))
         self._gdir: torch.Tensor | None = None      # hướng grad R_hat tại T hiện tại [B,N,2] (cache từ _obs)
         self.last_grad_time = 0.0
         # v4 (tác giả duyệt E5+E6+E7, 2026-11-07): action vị trí dẫn bởi đích PGA nhiều bước
@@ -396,7 +398,7 @@ class CovertMAEnv:
             a += 3 * N                                      # beta_n (N) + residual (2N)
         elif self.itf["pos_action"] != "none":
             a += 2 * N
-        if self.itf["bf_mode"] == "raw":
+        if self.itf["bf_mode"] in ("raw", "mmse_residual"):
             a += 2 * N * K
         if self.itf["use_mu_action"]:
             a += 1
@@ -506,6 +508,8 @@ class CovertMAEnv:
         a = action.to(device=self.device, dtype=torch.float64).clamp(-1.0, 1.0)
         B, N, K = self.B, self.N, self.K
         out: dict = {"T_raw": None, "W_raw": None, "a_mu": None, "margin_db": None}
+        if self.itf["bf_mode"] == "mmse_residual":
+            out["W_res"] = None
         i = 0
         pa = self.itf["pos_action"]
         if pa == "pga_guided":
@@ -553,6 +557,12 @@ class CovertMAEnv:
             # [bộ khả thi] W = sqrt(p_max/(N K)) (Re + j Im), sau đó chiếu vào (C1)
             scale = torch.sqrt(self.p_max / (N * K))[:, None, None]
             out["W_raw"] = torch.complex(aw[..., 0], aw[..., 1]) * scale
+        elif self.itf["bf_mode"] == "mmse_residual":
+            aw = a[:, i: i + 2 * N * K].reshape(B, N, K, 2)
+            i += 2 * N * K
+            # phan du quanh nghiem MMSE robust; action = 0 -> dung W_MMSE (cung thang do voi raw)
+            scale = self.bf_residual * torch.sqrt(self.p_max / (N * K))[:, None, None]
+            out["W_res"] = torch.complex(aw[..., 0], aw[..., 1]) * scale
         if self.itf["use_mu_action"]:
             out["a_mu"] = a[:, i]
             i += 1
@@ -597,7 +607,7 @@ class CovertMAEnv:
     def step_controls(self, T_raw: torch.Tensor | None = None, W_raw: torch.Tensor | None = None,
                       a_mu: torch.Tensor | None = None, margin_db: torch.Tensor | None = None,
                       rescale: bool | None = None, bf_mode: str | None = None,
-                      W_fixed: torch.Tensor | None = None,
+                      W_fixed: torch.Tensor | None = None, W_res: torch.Tensor | None = None,
                       beamformer: Callable[[dict], torch.Tensor] | None = None):
         """Thực hiện một slot với điều khiển tường minh.
 
@@ -644,6 +654,14 @@ class CovertMAEnv:
                        self.wmmse_iters, self.bisection_steps, mu_rel=self.mu_rel(a_mu_t))
         elif mode == "mmse":
             W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
+        elif mode == "mmse_residual":
+            # PPO/TD3 [Hung] khoi tao MMSE: W = W_MMSE robust (phat Gamma0) + phan du hoc duoc
+            W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], mu_w, self.p_max)
+            if W_res is not None:
+                W0 = project_power(W0 + W_res.to(torch.complex128), self.p_max)
+        elif mode == "mrt":
+            # MRT tren kenh uoc luong, khong ne warden, khong xu ly nhieu; chi dua vao co chi
+            W0 = scale_to_power(est["H"].clone(), self.p_max)
         else:
             raise ValueError(f"bf_mode={mode} cần W_raw/W_fixed")
 

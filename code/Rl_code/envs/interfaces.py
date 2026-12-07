@@ -10,6 +10,7 @@ Trường:
                  | displacement_full (Δ = Δmax·a; agent học bắt chước PGA, KHÔNG chạy PGA lúc suy luận)
                  | none (FPA)
 - bf_mode      : wmmse | mmse | raw (W lấy trực tiếp từ action, kiểu Hung)
+                 | mmse_residual (W = MMSE robust + phần dư từ action) | mrt (MRT, chỉ co chi)
 - use_mu_action: action có a_mu (trọng số leakage, Eq. (27))
 - use_margin   : action có a_m (safety margin, Eq. (29))
 - rescale      : áp rescaling chi (Corollary 1)
@@ -46,7 +47,7 @@ def resolve_interface(env_cfg: dict) -> dict:
     itf.update(env_cfg.get("interface_overrides") or {})
     if env_cfg.get("antenna_mode", "ma") == "fpa":
         itf["pos_action"] = "none"
-    if itf["bf_mode"] == "raw":
+    if itf["bf_mode"] in ("raw", "mmse_residual"):
         itf["use_mu_action"] = False
     itf["name"] = name
     return itf

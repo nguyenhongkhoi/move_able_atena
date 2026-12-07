@@ -11,14 +11,15 @@ Phỏng theo baseline greedy của bài QIMARL (mỗi UAV thử dịch 4 hướn
 - Cỡ bước bắt đầu s = Δmax / 2 (QIMARL dùng nửa bước di chuyển), giảm một nửa sau vòng quét không
   cải thiện; tối đa `sweeps` vòng. Số lần chấm mỗi slot <= 1 + 4 N sweeps.
 - Thực thi: deadzone 0,1 Δmax rồi môi trường chạy WMMSE + chi như PGA–WMMSE (greedy_wmmse),
-  hoặc chỉ MMSE robust (phạt Gamma0) + chi, không WMMSE (greedy_mmse).
+  hoặc chỉ MMSE robust (phạt Gamma0) + chi, không WMMSE (greedy_mmse),
+  hoặc MRT + chi, không thiết kế beam né warden (greedy_mrt); chấm điểm dùng cùng beam.
 Chỉ khác PGA–WMMSE ở cách tìm đích vị trí (tìm kiếm theo tọa độ thay vì leo dốc gradient).
 """
 from __future__ import annotations
 
 import torch
 
-from envs.beamforming import mmse_precoder, sinr
+from envs.beamforming import mmse_precoder, scale_to_power, sinr
 from envs.positions import clip_displacement, pairwise_violations, project_box
 
 
@@ -26,8 +27,12 @@ from envs.positions import clip_displacement, pairwise_violations, project_box
 def estimated_rate(env, T: torch.Tensor) -> torch.Tensor:
     """R_hat [B] tại vị trí T, cùng công thức với `est_rate_and_grad` (bỏ phần gradient)."""
     est = env.est_model(T, normalize_users=True)
-    a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
-    W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
+    if env.itf["bf_mode"] == "mrt":
+        # greedy_mrt: cham diem bang dung beam khi thuc thi (MRT + co chi)
+        W0 = scale_to_power(est["H"].clone(), env.p_max)
+    else:
+        a0 = torch.zeros(env.B, dtype=torch.float64, device=env.device)
+        W0 = mmse_precoder(est["H"], est["Sigma_k"].sum(1), est["G0"], env.mu_mmse(est, a0), env.p_max)
     W, _ = env.chi_rescale(W0, est, torch.full_like(env.p_max, env.p_th))
     return torch.log2(1.0 + sinr(est["Hc"], W)).sum(-1)
 

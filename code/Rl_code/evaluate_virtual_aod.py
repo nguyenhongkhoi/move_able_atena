@@ -46,17 +46,21 @@ WARM1_EXECUTION = ("physics_warm1", "mps_own_warm1")
 FOURIER_BEAM_VARIANTS = ("physics_wmmse", "physics_warm1")
 PGA_METHODS = ("pga_wmmse", "pga_frozen")
 # Chẩn đoán cực trị cục bộ của PGA (diag_pga_multistart.py), không phải baseline
-PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget", "greedy_wmmse", "greedy_mmse")
+PGA_DIAG_METHODS = ("pga_ms1", "pga_ms8", "pga_global", "pga_budget", "greedy_wmmse", "greedy_mmse", "greedy_mrt")
 # greedy_wmmse: baseline kiểu QIMARL, tìm vị trí bằng tìm kiếm theo tọa độ, cùng WMMSE + chi với PGA
 # greedy_mmse: cùng tìm kiếm greedy nhưng thực thi chỉ bằng MMSE robust (phạt Gamma0) + co chi, không WMMSE
-GREEDY_METHODS = ("greedy_wmmse", "greedy_mmse")
+# greedy_mrt: cung tim kiem greedy, beam MRT (khong ne warden) va chi co chi robust
+GREEDY_METHODS = ("greedy_wmmse", "greedy_mmse", "greedy_mrt")
 ZERO_AOD_VARIANTS = (*FOURIER_BEAM_VARIANTS, "pga_frozen")
 FOURIER_PHYSICS_METHODS = ("physics", *FOURIER_BEAM_VARIANTS)
 SHARED_PHYSICS_METHODS = (*FOURIER_PHYSICS_METHODS, "vqc_physics", "mps_physics")
 CHI_HUNG = ("hung_ppo_chi", "hung_td3_chi")  # Hung train lai voi rescale chi (Cor. 2.3)
-CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3", *CHI_HUNG)
+# Hung train lai voi beam khoi tao MMSE robust + phan du hoc duoc + co chi (bf_mode mmse_residual)
+MMSE_HUNG = ("hung_ppo_mmse", "hung_td3_mmse")
+TRAINED_HUNG = (*CHI_HUNG, *MMSE_HUNG)
+CHECKPOINT_METHODS = ("ppo_mlp", "hung_ppo", "hung_td3", *TRAINED_HUNG)
 SOLVER_METHODS = ("mao_ma_pda", "mao_ma_pda_chi", "fpa_wmmse")
-ADDED_BASELINES = ("hung_ppo", "hung_td3", *CHI_HUNG, *SOLVER_METHODS)
+ADDED_BASELINES = ("hung_ppo", "hung_td3", *TRAINED_HUNG, *SOLVER_METHODS)
 BASELINE_LABELS = {
     "mao_ma_pda": ("bsum_pda", BSUMPDAPolicy),
     "mao_ma_pda_chi": ("bsum_pda", BSUMPDAPolicy),
@@ -77,15 +81,17 @@ def make_environment(args, method, mu, device):
         cfg["env"]["interface_overrides"].update(bf_mode="raw", rescale=True)
     elif method in CHECKPOINT_METHODS:
         saved = load_config(args.ppo_run / "config.yaml")
-        algo = "ppo_mlpm" if method == "ppo_mlp" else method if method in CHI_HUNG else method + "_orig"
+        algo = "ppo_mlpm" if method == "ppo_mlp" else method if method in TRAINED_HUNG else method + "_orig"
         if saved.get("algo") != algo or saved.get("experiment") != "monet_fd" or saved.get("seed") != args.train_seed:
             raise ValueError(f"Expected full-duplex {algo}, seed {args.train_seed}")
         if any(saved["system"][key] != cfg["system"][key] for key in ("N", "K")):
             raise ValueError("Checkpoint dimensions differ from the reference grid")
         for key in ("algo", "trainer", "env", "network", "ppo", "cmdp", "beamforming"):
             cfg[key] = saved[key]
-        if method in CHI_HUNG and not saved["env"].get("interface_overrides", {}).get("rescale"):
+        if method in TRAINED_HUNG and not saved["env"].get("interface_overrides", {}).get("rescale"):
             raise ValueError(f"{method} needs a checkpoint trained with chi rescaling")
+        if method in MMSE_HUNG and saved["env"].get("interface_overrides", {}).get("bf_mode") != "mmse_residual":
+            raise ValueError(f"{method} needs a checkpoint trained with bf_mode=mmse_residual")
         if method.startswith("hung_td3"):
             cfg["td3"] = saved["td3"]
     elif method in SOLVER_METHODS:
@@ -108,7 +114,7 @@ def make_environment(args, method, mu, device):
                                tune_seed_offset=1_000_000, n_tune_ep=args.tune_episodes)
     elif method in (*PGA_METHODS, *PGA_DIAG_METHODS):
         cfg["env"].update(obs_target=True, move_deadzone=.1, interface_overrides={
-            "pos_action": "pga_guided", "bf_mode": {"pga_frozen": "learned", "greedy_mmse": "mmse"}.get(method, "wmmse"),
+            "pos_action": "pga_guided", "bf_mode": {"pga_frozen": "learned", "greedy_mmse": "mmse", "greedy_mrt": "mrt"}.get(method, "wmmse"),
             "use_margin": False,
         })
     if method not in ("sac_mlp", *CHECKPOINT_METHODS, *SOLVER_METHODS, "pga_wmmse", *PGA_DIAG_METHODS):
