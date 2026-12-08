@@ -22,3 +22,7 @@ results_*/
 /tools_runner/jobs/
 /paper_monet_draft/
 /.ssh.local.md
+# Launcher scripts and experiment plans: keep local only
+/tools_runner/*.ps1
+/tools_runner/*.json
+/code/Rl_code/plans/
