@@ -42,7 +42,10 @@ def eval_calls(method, n, smoke):
 
 class Worker(hung.Worker):
     def arrays(self, n):
-        dest = self.root / "arrays" / f"N{n}"
+        base = self.args.arrays_dir.resolve() if self.args.arrays_dir else self.root / "arrays"
+        dest = base / f"N{n}"
+        if self.args.arrays_dir and not (dest / "labels.pt").is_file():
+            raise FileNotFoundError(f"Shared arrays for N={n} missing in {base}")
         if (dest / "labels.pt").is_file() and (dest / "w256.pt").is_file():
             self.status(f"REUSE arrays N{n}")
             return dest
@@ -112,11 +115,17 @@ class Worker(hung.Worker):
             return 1
 
     def launch(self):
-        antennas = HOST_N[self.args.host][:1] if self.args.smoke else HOST_N[self.args.host]
-        seeds = self.args.seeds
-        jobs = [(self.ppo, (n, s)) for n in antennas for s in seeds]          # PPO lau nhat -> xep truoc
-        jobs += [(self.qirl, (n, seeds)) for n in antennas]
-        jobs += [(self.solver, (m, n, s, call)) for m in SOLVERS for n in antennas for s in seeds
+        if self.args.units:
+            # --units "6:6,7:6": cap (N, seed) cu the, chia lai viec giua cac may
+            units = [tuple(int(v) for v in u.split(":")) for u in self.args.units.split(",")]
+        else:
+            antennas = HOST_N[self.args.host][:1] if self.args.smoke else HOST_N[self.args.host]
+            units = [(n, s) for n in antennas for s in self.args.seeds]
+        antennas = tuple(dict.fromkeys(n for n, _ in units))
+        seeds = tuple(dict.fromkeys(s for _, s in units))
+        jobs = [(self.ppo, (n, s)) for n, s in units]                          # PPO lau nhat -> xep truoc
+        jobs += [(self.qirl, (n, [s for m, s in units if m == n])) for n in antennas]
+        jobs += [(self.solver, (m, n, s, call)) for m in SOLVERS for n, s in units
                  for call in eval_calls(m, n, self.args.smoke)]
         self.status(f"LAUNCH_PID={os.getpid()} HOST={self.args.host} N={antennas} SEEDS={seeds} "
                     f"TASKS={len(jobs)} SMOKE={self.args.smoke}")
@@ -135,13 +144,17 @@ class Worker(hung.Worker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", required=True, choices=tuple(HOST_N))
+    parser.add_argument("--host", required=True, help="ten may (ghi vao points); khong co --units thi phai thuoc HOST_N")
+    parser.add_argument("--units", help='cap N:seed, vd "6:6,6:7,7:6"; ghi de HOST_N va --seeds')
+    parser.add_argument("--arrays-dir", type=Path, help="thu muc chua arrays N<n> dung chung (khong prepare lai)")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--lanes", required=True, type=int)
     parser.add_argument("--seeds", type=int, nargs="+", default=[5])
     parser.add_argument("--smoke", action="store_true", help="N dau cua may, 2 episode, 4 slot, train rat ngan")
     args = parser.parse_args()
     args.beam = "wmmse"
+    if not args.units and args.host not in HOST_N:
+        parser.error("--host must be in HOST_N without --units")
     return Worker(args).launch()
 
 
