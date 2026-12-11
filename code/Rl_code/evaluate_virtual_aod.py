@@ -393,8 +393,12 @@ def run_group(args):
         set(FOURIER_PHYSICS_METHODS).intersection(args.methods) and args.fourier_proposer
     ):
         reference_path = args.fourier_proposer or args.checkpoint_dir / "fourier.pt"
-        reference = load_mask_proposer(reference_path, device, "fourier")
-        proposers.update(dict.fromkeys(FOURIER_PHYSICS_METHODS, reference))
+        # Chỉ MPS + critic riêng (mps_own_*): Fourier chỉ dùng để đối chiếu số chiều, bỏ qua nếu không có file
+        only_own = set(args.methods) <= set(MPS_OWN_METHODS)
+        reference = (None if only_own and not Path(reference_path).is_file()
+                     else load_mask_proposer(reference_path, device, "fourier"))
+        if reference is not None:
+            proposers.update(dict.fromkeys(FOURIER_PHYSICS_METHODS, reference))
         if "vqc_physics" in args.methods:
             mask_ranker = load_mask_proposer(args.vqc_proposer, device, "vqc")
             if mask_ranker.circuit.enc.in_features != reference.encoder.in_features:
@@ -404,10 +408,11 @@ def run_group(args):
             mps = load_mask_proposer(args.mps_proposer, device, "mps")
             if mps.antennas != args.antennas:
                 raise ValueError("The MPS checkpoint was fitted for a different antenna count")
-            if mps.encoder.in_features != reference.encoder.in_features:
+            if reference is not None and mps.encoder.in_features != reference.encoder.in_features:
                 raise ValueError("MPS and Fourier mask checkpoints expect different observation dimensions")
             # mps_physics: MPS chỉ thay bộ chấm mask, critic giữ ngữ cảnh Fourier như phép đối chứng VQC
-            proposers["mps_physics"] = VQCFourierContextProposer(mps, reference)
+            if reference is not None:
+                proposers["mps_physics"] = VQCFourierContextProposer(mps, reference)
             # mps_own_physics: critic riêng học trên ngữ cảnh <X>, <Z> của chính MPS
             proposers.update(dict.fromkeys(MPS_OWN_METHODS, mps))
     if args.nominal:
