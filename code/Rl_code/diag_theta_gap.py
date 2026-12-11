@@ -7,7 +7,8 @@ Mỗi slot, ngay lúc env co χ, so sánh:
   A_disc = như trên nhưng trên đĩa ||δ|| <= eps_rho (tập mà Lemma của Θ dùng)
 với L0 = 1: h0 = g0 conj(a(ρ)) nên phần gain tách được chính xác; chỉ phần AoD được thay.
 Lip = 2π Σ_n ||t_n|| ||w_n|| là hằng số Lipschitz của δ -> ||W^H conj(a(ρ^+δ))||, h = bước lưới.
-Hai cận mới chỉ dùng để chẩn đoán: chính sách và χ thực thi KHÔNG đổi (quỹ đạo giữ nguyên).
+Mặc định (--chi-mode aod) chính sách và χ thực thi KHÔNG đổi; --chi-mode aod_grid cho env thực thi bằng
+cận lưới (eval_rate là rate thật của lần chạy đó), các cột *_cur vẫn là phản thực với cận Taylor cũ.
 Rate "alt" là phản thực một bước: cùng vị trí, cùng W0, chỉ thay χ, đánh giá trên kênh thật.
 
 Chạy (từ thư mục gốc dự án), ví dụ PGA–WMMSE ở N = 7, train seed 1:
@@ -157,7 +158,11 @@ def step_patched(self, *args, **kwargs):
 def main():
     global ACC, GRID
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--methods", nargs="+", choices=("pga_wmmse", "mps_own_wmmse"), required=True)
+    parser.add_argument("--methods", nargs="+", choices=("pga_wmmse", "mps_own_wmmse", "fpa_wmmse"), required=True)
+    parser.add_argument("--chi-mode", choices=("aod", "aod_grid"), default="aod",
+                        help="Cận env dùng để co chi khi thực thi (aod = Taylor cũ, aod_grid = lưới đĩa)")
+    parser.add_argument("--chi-grid", type=int, default=41)
+    parser.add_argument("--user-nu", type=float, help="Ghi đè csi.nu (0 = CSI user hoàn hảo)")
     parser.add_argument("--antennas", type=int, choices=range(3, 9), required=True)
     parser.add_argument("--train-seed", type=int, default=1)
     parser.add_argument("--seed-base", type=int, default=201000)
@@ -187,6 +192,17 @@ def main():
     device = resolve_device(args.device)
     args.out.mkdir(parents=True, exist_ok=False)
     CovertMAEnv.step_controls = step_patched
+    base_load = eva.load_config
+
+    def load_with_overrides(path):
+        cfg = base_load(path)
+        cfg["monet"]["chi_mode"] = args.chi_mode
+        cfg["monet"]["chi_grid"] = args.chi_grid
+        if args.user_nu is not None:
+            cfg["csi"]["nu"] = args.user_nu
+        return cfg
+
+    eva.load_config = load_with_overrides
     CovertMAEnv.chi_rescale = chi_patched
     rows = []
     for method in args.methods:
@@ -202,7 +218,8 @@ def main():
         start = time.perf_counter()
         summary, _, _ = eva.evaluate_point(args, method, args.mu, device, ranker, proposer=proposer)
         row = dict(method=method, N=args.antennas, train_seed=args.train_seed, seed_base=args.seed_base,
-                   mu=args.mu, episodes=summary["episodes"], grid=GRID,
+                   mu=args.mu, episodes=summary["episodes"], grid=GRID, chi_mode=args.chi_mode,
+                   user_nu="default" if args.user_nu is None else args.user_nu,
                    eval_rate=summary["mean_covert_sum_rate"], eval_chi=summary["chi_mean"],
                    eval_viol=summary["viol_rate"], seconds=time.perf_counter() - start, **ACC.row())
         rows.append(row)
