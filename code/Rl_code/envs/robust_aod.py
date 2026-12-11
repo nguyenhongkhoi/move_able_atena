@@ -86,6 +86,53 @@ def rescale_chi_aod(W0: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor
     return W0 * chi[:, None, None].to(W0.dtype), chi
 
 
+def aod_grid_max(W: torch.Tensor, Tc: torch.Tensor, rho0: torch.Tensor, eps_rho: torch.Tensor,
+                 grid: int = 41) -> torch.Tensor:
+    """Cận trên ĐÃ CHỨNG MINH của max_{||δ|| <= eps_rho} ||W^H conj(a(ρ0 + δ))||  -> [B].
+
+    a_n(ρ) = exp(j k0 t_n^T ρ) (L0 = 1). Lưới grid×grid trên hình vuông [-eps, eps]^2, giữ các điểm có
+    ||δ|| <= eps + r (r = h/√2 là bán kính phủ, h = bước lưới) -> mọi điểm của đĩa cách một nút <= r.
+    Hàm δ -> ||W^H conj(a)|| có hằng số Lipschitz L <= k0 Σ_n ||t_n|| ||w_n||, nên
+        max_đĩa <= max_lưới + L r.
+    Khả vi hầu khắp nơi theo W và T (amax) nên dùng được trong PGA / gradient state.
+    """
+    lin = torch.linspace(-1.0, 1.0, grid, dtype=Tc.dtype, device=Tc.device)
+    gx, gy = torch.meshgrid(lin, lin, indexing="ij")
+    unit = torch.stack((gx.flatten(), gy.flatten()), dim=-1)                       # [G2, 2]
+    cover = (2.0 / (grid - 1)) / math.sqrt(2.0)                                       # r / eps
+    keep = torch.linalg.vector_norm(unit, dim=-1) <= 1.0 + cover + 1e-12              # đĩa mở rộng
+    unit = unit[keep]
+    delta = eps_rho[:, None, None] * unit[None]                                       # [B, G, 2]
+    phase = K0 * torch.einsum("bnd,bgd->bgn", Tc.to(delta.dtype), rho0[:, None].to(delta.dtype) + delta)
+    h = torch.complex(torch.cos(phase), -torch.sin(phase)).to(W.dtype)               # conj(a)
+    amp = torch.linalg.vector_norm(torch.einsum("bnk,bgn->bgk", W.conj(), h), dim=-1)  # [B, G]
+    lip = K0 * (torch.linalg.vector_norm(Tc, dim=-1) * _row_norms(W)).sum(-1)
+    return amp.amax(dim=-1) + lip * eps_rho * cover
+
+
+def robust_amp_aod_grid(W: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor, g0_norm: torch.Tensor,
+                        eps_g: torch.Tensor, Tc: torch.Tensor, eps_rho: torch.Tensor, L0: int,
+                        rho0: torch.Tensor, grid: int = 41) -> torch.Tensor:
+    """Vế trái (17) chặt hơn (L0 = 1): với h0 = g0 conj(a(ρ)), |g0| <= ||g0^|| + eps_g nên
+        ||W^H h0|| <= (||g0^|| + eps_g) max_{||δ||<=eps_rho} ||W^H conj(a(ρ^+δ))||.
+    Phần max được chặn bằng lưới + Lipschitz (aod_grid_max). Trả min với cận Taylor (17): min của hai
+    cận hợp lệ vẫn hợp lệ. L0 > 1 -> giữ cận Taylor."""
+    taylor = robust_amp_aod(W, h0_hat, F0_hat, g0_norm, eps_g, Tc, eps_rho, L0)
+    if L0 != 1:
+        return taylor
+    grid_amp = (g0_norm + eps_g) * aod_grid_max(W, Tc, rho0, eps_rho, grid)
+    return torch.minimum(taylor, grid_amp)
+
+
+def rescale_chi_aod_grid(W0: torch.Tensor, h0_hat: torch.Tensor, F0_hat: torch.Tensor, g0_norm: torch.Tensor,
+                         eps_g: torch.Tensor, Tc: torch.Tensor, eps_rho: torch.Tensor, L0: int,
+                         rho0: torch.Tensor, p: torch.Tensor, grid: int = 41) -> tuple[torch.Tensor, torch.Tensor]:
+    """W = chi W0 với chi = min(1, sqrt(p) / LHS_grid(W0))."""
+    s = robust_amp_aod_grid(W0, h0_hat, F0_hat, g0_norm, eps_g, Tc, eps_rho, L0, rho0, grid)
+    chi = torch.clamp(torch.sqrt(p) / s.clamp_min(1e-300), max=1.0)
+    return W0 * chi[:, None, None].to(W0.dtype), chi
+
+
 def gamma0_aod(h0_hat: torch.Tensor, F0_hat: torch.Tensor, g0_norm: torch.Tensor, eps_g: torch.Tensor,
                Tc: torch.Tensor, eps_rho: torch.Tensor) -> torch.Tensor:
     """Gamma0 của (22) -> [B, N, N] Hermitian. Số hạng AoD có hạng <= 2 L0."""

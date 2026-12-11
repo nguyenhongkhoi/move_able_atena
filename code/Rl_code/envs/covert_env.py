@@ -35,7 +35,8 @@ from .covert import (dep_min, leakage_true, lemma1_validity_bound, p_threshold,
 from .gradient import grad_features, grad_unit_mag, pga_target
 from .interfaces import resolve_interface
 from .positions import fpa_grid, move_and_repair
-from .robust_aod import gamma0_aod, rescale_chi_aod, rho_of_angles, robust_amp_aod
+from .robust_aod import (gamma0_aod, rescale_chi_aod, rescale_chi_aod_grid, rho_of_angles, robust_amp_aod,
+                         robust_amp_aod_grid)
 from .utils import crandn, rand, uniform
 
 
@@ -198,13 +199,17 @@ class CovertMAEnv:
             "L_rho": float(mc.get("L_rho", math.sqrt(2.0))),
             "mu_mult": float(mc.get("mu_mult", 100.0)),
             "mu_norm_iter": bool(mc.get("mu_norm_iter", True)),
-            "chi_mode": str(mc.get("chi_mode", "aod")),          # aod (Prop. 2.2) | gain_only (bản hội nghị)
+            "chi_mode": str(mc.get("chi_mode", "aod")),          # aod (Prop. 2.2) | aod_grid (lưới) | gain_only
+            "chi_grid": int(mc.get("chi_grid", 41)),             # số điểm lưới mỗi trục cho aod_grid
             "gamma0_mode": str(mc.get("gamma0_mode", "aod")),    # aod (Gamma0 (22)) | gain_only
             "obs_extra": bool(mc.get("obs_extra", True)),
         }
-        for k in ("chi_mode", "gamma0_mode"):
-            if self.mon_cfg[k] not in ("aod", "gain_only"):
-                raise ValueError(f"monet.{k} phải là aod | gain_only")
+        if self.mon_cfg["chi_mode"] not in ("aod", "aod_grid", "gain_only"):
+            raise ValueError("monet.chi_mode phải là aod | aod_grid | gain_only")
+        if self.mon_cfg["gamma0_mode"] not in ("aod", "gain_only"):
+            raise ValueError("monet.gamma0_mode phải là aod | gain_only")
+        if self.mon_cfg["chi_grid"] < 3:
+            raise ValueError("monet.chi_grid phải >= 3")
         if self.data_jamming:
             if float(mc.get("self_interference", 0.0)) != 0.0:
                 raise ValueError("Mô hình MONET full-duplex hiện dùng khử tự nhiễu lý tưởng (0)")
@@ -351,6 +356,10 @@ class CovertMAEnv:
 
     def chi_rescale(self, W0: torch.Tensor, est: dict, p: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """chi theo Cor. 2.3 (MONET, chi_mode aod) hoặc Corollary 1 bản hội nghị."""
+        if self.monet and self.mon_cfg["chi_mode"] == "aod_grid":
+            return rescale_chi_aod_grid(W0, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
+                                        est["eps_rho"], self.sampler.Lw, est["rho"][:, 0, 0], p,
+                                        self.mon_cfg["chi_grid"])
         if self.monet and self.mon_cfg["chi_mode"] == "aod":
             return rescale_chi_aod(W0, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
                                    est["eps_rho"], self.sampler.Lw, p)
@@ -358,6 +367,10 @@ class CovertMAEnv:
 
     def robust_amp(self, W: torch.Tensor, est: dict) -> torch.Tensor:
         """Vế trái ràng buộc covert robust mà AP dùng (bình phương = P_bar)."""
+        if self.monet and self.mon_cfg["chi_mode"] == "aod_grid":
+            return robust_amp_aod_grid(W, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
+                                       est["eps_rho"], self.sampler.Lw, est["rho"][:, 0, 0],
+                                       self.mon_cfg["chi_grid"])
         if self.monet and self.mon_cfg["chi_mode"] == "aod":
             return robust_amp_aod(W, est["h0"], est["F0"], est["g0_norm"], est["eps_g"], est["Tc"],
                                   est["eps_rho"], self.sampler.Lw)
