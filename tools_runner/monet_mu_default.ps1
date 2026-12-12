@@ -7,6 +7,7 @@ param(
     [string]$Methods = 'qirl pga',
     [string]$Jams = '',
     [switch]$PerJam,
+    [switch]$SkipSmoke,
     [string]$Commit = '',
     [string]$Affinity = ''
 )
@@ -32,7 +33,10 @@ try {
     if ($Commit -ne '' -and $head -ne $Commit) { throw "Unexpected commit $head" }
     $reuse = Join-Path $Root 'reuse'
     New-Item -ItemType Directory -Force -Path $reuse | Out-Null
-    foreach ($stage in @('smoke', 'full')) {
+    # SkipSmoke: chi dung khi cung commit da qua smoke o run khac (smoke ngan sach nho co the loi ngau nhien)
+    $stages = @('smoke', 'full')
+    if ($SkipSmoke) { $stages = @('full'); Write-Status 'SKIP smoke' }
+    foreach ($stage in $stages) {
         $out = Join-Path $Root $stage
         $args2 = @('-B', 'tools_runner/monet_mu_default_worker.py', '--host', $HostName, '--mu', $Mu,
                    '--units', $Units, '--methods') + $Methods.Split(' ') + @('--arrays-dir', $Root,
