@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--chi-mode", choices=("aod", "aod_grid"))
     parser.add_argument("--chi-grid", type=int)
     parser.add_argument("--user-nu", type=float, help="csi.nu (0 = CSI user hoàn hảo)")
+    parser.add_argument("--jam-dBm", type=float, help="monet.P_J_dBm (P_J cố định khi train QiRL theo từng mức jam)")
     parser.add_argument("script", type=Path)
     parser.add_argument("script_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -39,7 +40,10 @@ def main():
                 cfg["monet"]["chi_grid"] = args.chi_grid
             if args.user_nu is not None:
                 cfg.setdefault("csi", {})["nu"] = args.user_nu
-            cfg["overrides_applied"] = dict(chi_mode=args.chi_mode, chi_grid=args.chi_grid, user_nu=args.user_nu)
+            if args.jam_dBm is not None:
+                cfg["monet"]["P_J_dBm"] = args.jam_dBm
+            cfg["overrides_applied"] = dict(chi_mode=args.chi_mode, chi_grid=args.chi_grid, user_nu=args.user_nu,
+                                            jam_dBm=args.jam_dBm)
         return cfg
 
     config_manager.load_config = load_with_overrides
@@ -47,7 +51,8 @@ def main():
     rest = args.script_args[1:] if args.script_args[:1] == ["--"] else args.script_args
     sys.argv = [str(script), *rest]
     sys.path.insert(0, str(script.parent))
-    print(f"OVERRIDES chi_mode={args.chi_mode} chi_grid={args.chi_grid} user_nu={args.user_nu}", flush=True)
+    print(f"OVERRIDES chi_mode={args.chi_mode} chi_grid={args.chi_grid} user_nu={args.user_nu} "
+          f"jam_dBm={args.jam_dBm}", flush=True)
     runpy.run_path(str(script), run_name="__main__")
 
 
