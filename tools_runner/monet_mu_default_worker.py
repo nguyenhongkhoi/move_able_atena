@@ -10,6 +10,8 @@ Baseline chi danh gia. Moi lenh qua run_with_overrides --chi-mode aod_grid.
 Seed test = 200000 + 1000 * seed, 100 episode, batch 20 (cung bo kenh voi dot 5 seed can luoi).
 Arrays tim trong --arrays-dir roi <out>; fit tim trong --reuse-dir roi <out>/fit; thieu thi tu tao.
 Diem da co summary.csv day du thi bo qua (chay lai = tiep tuc).
+--antenna-off K: buoc danh gia QiRL chay qua diag_antenna_off.py --min-keep K (cho phep tat bot anten o beam
+WMMSE cuoi, giu >= K anten); baseline (PGA...) van danh gia nhu cu.
     python tools_runner/monet_mu_default_worker.py --host s4060 --mu 0.1 --units "4:4,5:4,6:4,7:4,8:4" \
         --methods qirl pga --arrays-dir <dir> --reuse-dir <dir> --out <dir> --lanes 5 [--train-per-jam] [--smoke]
 """
@@ -27,6 +29,7 @@ import monet_grid_worker as grid  # noqa: E402
 import monet_seed_rerun_worker as rerun  # noqa: E402
 
 METHODS = {"qirl": rerun.QIRL, "pga": "pga_wmmse", "fpa": "fpa_wmmse", "bsum": "mao_ma_pda_chi"}
+DIAG_OFF = grid.rerun.RL / "diag_antenna_off.py"
 TRAIN_JAM = 20.   # P_J khi train mac dinh (config monet.P_J_dBm)
 LOCKS, LOCKS_GUARD = {}, Lock()
 
@@ -46,6 +49,9 @@ def cond_tag(n, mu, jam):
 class Worker(grid.Worker):
     def run(self, label, script, *args, jam=None):
         """Nhu grid.Worker.run; jam != None thi them --jam-dBm cho wrapper (P_J co dinh luc train)."""
+        if (self.args.antenna_off and Path(script).name == "evaluate_virtual_aod.py"
+                and label.startswith(rerun.QIRL + "_")):
+            script, args = DIAG_OFF, ("--min-keep", self.args.antenna_off, *args)   # QiRL: cho tat anten
         self.status(f"START {label}")
         wrap = ["--chi-mode", "aod_grid"] + ([] if jam is None else ["--jam-dBm", f"{jam:g}"])
         with (self.logs / f"{label}.log").open("wb") as stream:
@@ -133,7 +139,7 @@ class Worker(grid.Worker):
                      for n, s in units for jam in self.jams(n)]
         self.status(f"LAUNCH_PID={os.getpid()} HOST={self.args.host} MU={self.args.mu} UNITS={units} "
                     f"JAMS={self.args.jams} PER_JAM={self.args.train_per_jam} METHODS={self.args.methods} "
-                    f"TASKS={len(jobs)} SMOKE={self.args.smoke} CHI=aod_grid")
+                    f"TASKS={len(jobs)} SMOKE={self.args.smoke} CHI=aod_grid ANTENNA_OFF={self.args.antenna_off}")
         failures = 0
         with ThreadPoolExecutor(max_workers=self.args.lanes) as pool:
             futures = {pool.submit(fn, *a): (fn.__name__, a) for fn, a in jobs}
@@ -159,6 +165,8 @@ def main():
     parser.add_argument("--reuse-dir", required=True, type=Path, help="chua fit_N<n>_mu<mu>[_J<j>]_s<seed> da co")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--lanes", required=True, type=int)
+    parser.add_argument("--antenna-off", type=int, default=0,
+                        help="K > 0: QiRL danh gia qua diag_antenna_off.py --min-keep K (tat bot anten o beam cuoi)")
     parser.add_argument("--smoke", action="store_true", help="unit dau, 2 episode, 4 slot, train rat ngan")
     args = parser.parse_args()
     if not 0 < args.mu <= .35:

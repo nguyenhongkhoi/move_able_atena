@@ -8,6 +8,7 @@ param(
     [string]$Jams = '',
     [switch]$PerJam,
     [switch]$SkipSmoke,
+    [string]$AntennaOff = '0',
     [string]$Commit = '',
     [string]$Affinity = ''
 )
@@ -22,7 +23,7 @@ try {
     $process = Get-Process -Id $PID
     if ($Affinity -ne '') { $process.ProcessorAffinity = [IntPtr][Convert]::ToInt64($Affinity, 16) }
     $process.PriorityClass = 'BelowNormal'
-    Write-Status "PID $PID HOST=$HostName MU=$Mu UNITS=$Units METHODS=$Methods JAMS=$Jams PERJAM=$PerJam"
+    Write-Status "PID $PID HOST=$HostName MU=$Mu UNITS=$Units METHODS=$Methods JAMS=$Jams PERJAM=$PerJam ANTENNAOFF=$AntennaOff"
     $env:PYTHONUTF8 = '1'
     $env:PYTHONUNBUFFERED = '1'
     $python = 'D:\workspaceq\venv\Scripts\python.exe'
@@ -43,6 +44,7 @@ try {
                    '--reuse-dir', $reuse, '--out', $out, '--lanes', $Lanes)
         if ($Jams -ne '') { $args2 += @('--jams') + $Jams.Split(' ') }
         if ($PerJam) { $args2 += '--train-per-jam' }
+        if ($AntennaOff -ne '0') { $args2 += @('--antenna-off', $AntennaOff) }
         if ($stage -eq 'smoke') { $args2 += '--smoke' }
         Write-Status "START $stage"
         $ErrorActionPreference = 'Continue'
